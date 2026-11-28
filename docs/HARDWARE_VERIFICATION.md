@@ -13,7 +13,7 @@ Each entry has a script that prints a report block to paste below.
 | M2 | Exclusive monitor: LDREX/STREX and CLREX behave as required; measure STREX to another address, of another size, after a plain store and after an exception | `scripts/hil/m2_nucleo_f411re.py` | Pending |
 | M3 | Record polling code reading real STM32F411 registers, send the recording over the UART, replay it on the PC: every load reproduced, end registers and RAM checksum equal | `scripts/hil/m3_nucleo_f411re.py` | Pending |
 | M4 | Nested interrupts from 3 sources (SysTick, TIM3, TIM4) at random rates recorded on the board: 20 of 20 runs replay exactly on the PC, plus a run ended by a HardFault | `scripts/hil/m4_nucleo_f411re.py` | Pending |
-| M7 | Floating point on the STM32F411's FPU gives the emulator's results and FPSCR flags, including the cases where the emulator follows QEMU (listed below) | The image and script come with FPU recording (M7) | Pending |
+| M7 | Floating point on the STM32F411's FPU gives the emulator's results and FPSCR flags (1,600 cases), including the 10 behaviours where the emulator follows QEMU; 20 hard-float recordings with FP work in the main code and handlers replay exactly, plus a crash run | `scripts/hil/m7_nucleo_f411re.py` | Pending |
 
 ## M0: blinky on NUCLEO-F411RE
 
@@ -118,25 +118,58 @@ board.
 
 ## M7: floating point on NUCLEO-F411RE
 
-The emulator's floating-point unit is checked against QEMU on 1,000,000
-instructions in CI ([ADR 0012](adr/0012-floating-point.md)). Where the
-architecture leaves room, the emulator does what QEMU does; these are
-the cases the board must confirm (the test image and script come
-together with recording firmware that uses the FPU, later in M7):
+1. `make -C firmware` and `(cd host && cargo build --release)`
+2. Copy `firmware/build/nucleo-f411re/record_irq_hw_fp.bin` onto the
+   `NODE_F411RE` drive. This is the M4 interrupt image built hard-float,
+   as STM32CubeIDE builds it: the main code and the SysTick and TIM4
+   handlers do floating-point work, TIM3's does not (so it returns
+   without ever preserving the interrupted FP state).
+3. `python3 scripts/hil/m7_nucleo_f411re.py <serial-port>`
+4. Press RESET when asked (about two minutes). The board records the 20
+   runs, then runs the floating-point probe (`firmware/common/fp_probe.c`)
+   and prints one line per case, then records the crash run. The script
+   compares every probe line with `firmware/common/fp_probe_expected.txt`
+   and checks the recordings as the M4 script does. Paste the report
+   block here.
 
-- A new floating-point context (FPCCR.ASPEN set, CONTROL.FPCA clear)
-  sets all of FPSCR from FPDSCR: NZCV and the exception flags become 0.
-- VCVTB/VCVTT to half precision with FPSCR.AHP: a NaN becomes a zero
-  with the NaN's sign.
-- `VMOV.32 Dd[x], Rt` and `VMOV.32 Rt, Dd[x]` execute (the GNU assembler
-  does not accept them for FPv4-SP).
-- VCVT from fixed point rounds to nearest whatever FPSCR.RMode says.
-- After an exception entry that stores the extended frame at once
-  (FPCCR.LSPEN clear), S0-S15 and FPSCR read as zero in the handler.
-- FPCCR.UFRDY (bit 10) is set at a lazy exception entry when a
-  UsageFault could have preempted the interrupted code.
-- An FP instruction that faults (say an unaligned VLDR) has still set
-  CONTROL.FPCA (and done lazy preservation): the fault's frame is an
-  extended one.
+The expected file is QEMU's output, and CI checks that the emulator gives
+exactly the same lines (`make -C firmware fp-probe-test`), so a line the
+board prints differently is a place where the emulator differs from the
+chip. The probe has two kinds of lines:
+
+- `FP <op> <mode> <i> <j> <result> <fpscr>`: 1,600 cases. VADD, VMUL,
+  VDIV, VFMA, VSQRT and the VCVT forms (integer, fixed point, half
+  precision) on zeros, infinities, a quiet and a signalling NaN, the
+  smallest denormal, the largest normal, 1 and 1/3, in four FPSCR
+  settings (round to nearest; towards minus infinity with flush-to-zero;
+  towards plus infinity with default NaN; towards zero with the
+  alternative half-precision format). The architecture defines all of
+  these exactly; a difference is an emulator bug.
+- `FPX <name> <value>`: 10 behaviours where the architecture leaves room
+  and the emulator does what QEMU does
+  ([ADR 0012](adr/0012-floating-point.md)):
+
+| Line | QEMU and the emulator | The question for the chip |
+|------|-----------------------|---------------------------|
+| `new-context-fpscr` | `00C00000`: a new FP context (ASPEN set, FPCA clear) sets all of FPSCR from FPDSCR | The pseudocode copies only bits 26:22, which would give `F0C0009F` |
+| `ahp-negative-nan` | `00008000`: with AHP, a NaN converts to a zero with the NaN's sign | Sign kept or not |
+| `vmov-to-scalar`, `vmov-from-scalar` | `12345678`, `CAFEF00D`: `VMOV.32 Dd[x], Rt` and `VMOV.32 Rt, Dd[x]` execute | The GNU assembler refuses them for FPv4-SP; does the chip take them as UNDEFINED? (Then the probe stops in a HardFault.) |
+| `fixed-to-float-rounding` | `4B800001`: VCVT from fixed point rounds to nearest even with FPSCR set to round towards zero | The manual's pseudocode rounds to nearest here too; the chip confirms it (towards zero would give `4B800000`) |
+| `immediate-stacking-s0` | `00000000`: after an extended frame is stored at once (LSPEN clear), S0-S15 read as zero in the handler | UNKNOWN in the architecture |
+| `lazy-entry-fpccr` | `C0000419`: at a lazy entry with the UsageFault enabled at a higher priority, FPCCR has UFRDY (bit 10) set | Bit 10 is reserved in ARMv7-M, so probably `C0000019` on the chip |
+| `lazy-preserved-s0` | `40000000`: the handler's first FP instruction preserves the state, then reads the interrupted S0 | Architectural; checks lazy preservation works |
+| `faulting-vldr-exc-return`, `faulting-vldr-cfsr` | `FFFFFFE9`, `01000000`: an unaligned VLDR with no FP context still creates one (sets FPCA) before it faults, so the UsageFault frame is extended | Whether the FP check's effects remain when the instruction faults |
+
+What to do with a difference: an `FP` line is a bug to fix in
+`host/crates/backstep-emu/src/fpu.rs` or `cpu/vfp.rs`. An `FPX` line means
+the emulator should follow the chip there instead of QEMU: change it, keep
+QEMU's behaviour out of the differential test for that case (as with
+UFRDY), and update the expected file with the chip's value
+(`scripts/fp-probe-test.py --update` writes QEMU's; edit the line by
+hand). A recording whose replay diverges is a replay bug, as for M4.
+
+The same image and script run in CI on QEMU's netduinoplus2
+(`scripts/qemu-nucleo-irq-smoke.py --fpu`; its STM32F405 has the same
+FPU). This check depends on the M4 check passing.
 
 **Report:** _not run yet_

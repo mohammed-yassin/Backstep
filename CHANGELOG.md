@@ -38,6 +38,15 @@ its format version, and the tools say when they cannot read it).
   builds it: the snapshot holds S0-S31, FPSCR, FPCCR, FPCAR and FPDSCR at
   the start and the end; interrupts and MPU traps with a floating-point
   context replay exactly, lazy state preservation included.
+- A floating-point probe for the board (`firmware/common/fp_probe.c`):
+  1,600 arithmetic and conversion edge cases and 10 behaviours the
+  architecture leaves open, compared with the emulator's results.
+  `record_irq_hw_fp.bin` (the NUCLEO-F411RE interrupt image built
+  hard-float) prints it, and `scripts/hil/m7_nucleo_f411re.py` checks it
+  and the image's recordings ([hardware
+  verification](docs/HARDWARE_VERIFICATION.md)). CI checks that QEMU and
+  the emulator both give the expected file, and runs the image on QEMU's
+  STM32F405.
 
 ### Fixed
 
