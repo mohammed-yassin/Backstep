@@ -28,6 +28,13 @@
  * replay`. In CI the same image runs on QEMU's netduinoplus2
  * (scripts/qemu-nucleo-irq-smoke.py).
  *
+ * Built with BS_TEST_FPU (record_irq_hw_fp.elf, hard float, M7), the main
+ * code and the SysTick and TIM4 handlers also do floating-point work
+ * (TIM3's does not), so interrupts and MPU traps happen with a
+ * floating-point context active; and before the crash run the image
+ * prints the floating-point probe (common/fp_probe.c), which
+ * scripts/hil/m7_nucleo_f411re.py compares with the emulator's results.
+ *
  * SPDX-License-Identifier: MIT
  */
 #include <stdint.h>
@@ -38,6 +45,9 @@
 #include "backstep_record.h"
 #include "nucleo_test.h"
 #include "vectors.h"
+#ifdef BS_TEST_FPU
+#include "fp_probe.h"
+#endif
 
 #define RUNS 20u
 #define CRASH_RUN (RUNS + 1u)
@@ -106,6 +116,34 @@ static void fold(uint32_t v)
     g_hash = (g_hash ^ v) * 0x01000193u;
 }
 
+#ifdef BS_TEST_FPU
+static volatile float g_fshared[8];
+
+static uint32_t float_bits(float f)
+{
+    union {
+        float f;
+        uint32_t u;
+    } v;
+    v.f = f;
+    return v.u;
+}
+
+static float float_work(uint32_t seed, unsigned n)
+{
+    float acc = (float)(seed & 0xFFFFu) / 3.0f;
+    unsigned i;
+    for (i = 0; i < n; ++i) {
+        float x = (float)(int32_t)(seed ^ (i * 0x9E3779B9u)) * 1.0e-6f;
+        acc = acc * 0.999f + __builtin_sqrtf(x * x + 1.0f) / (acc + 2.5f);
+        if (acc > 1000.0f) {
+            acc -= (float)(uint32_t)(acc / 7.0f);
+        }
+    }
+    return acc;
+}
+#endif
+
 static void callback_ok(void)
 {
     fold(0x600Du);
@@ -125,6 +163,9 @@ void systick_isr(void)
 {
     uint32_t r = next_random();
     SYST_RVR = 3000u + (r % 12000u); /* next tick: random (a PPB store) */
+#ifdef BS_TEST_FPU
+    g_fshared[r & 7u] += float_work(r, 3u); /* lazy preservation of the main code's FP state */
+#endif
     SYST_CVR = 0u;
     g_shared[r & 15u] += TIM(TIM2, T_CNT);
     g_flags[0]++;
@@ -154,6 +195,9 @@ void tim4_isr(void)
     for (i = 0; i < 24u; ++i) { /* long enough to be preempted */
         acc = acc * 31u + g_shared[i & 15u];
     }
+#ifdef BS_TEST_FPU
+    acc ^= float_bits(float_work(acc, 12u) + g_fshared[(r >> 3) & 7u]);
+#endif
     g_shared[r & 15u] = acc ^ TIM(TIM4, T_CNT);
     fold(TIM(TIM4, T_SR));
     g_flags[2]++;
@@ -213,6 +257,18 @@ static void round_of_work(uint32_t round)
         g_buf[j] = v;
     }
     fold(bs_crc32(g_buf, sizeof g_buf));
+#ifdef BS_TEST_FPU
+    {
+        float a = (float)round, b = 0.5f;
+        for (i = 0; i < 24u; ++i) {
+            a = a * 1.0001f + (float)(g_buf[i] & 0xFFFFu) / 7.0f;
+            b = __builtin_sqrtf(a + b * b);
+            fold(float_bits(b) ^ TIM(TIM2, T_CNT)); /* trapped load in FP context */
+        }
+        fold(float_bits(a + g_fshared[round & 7u]));
+        fold(__builtin_arm_get_fpscr());
+    }
+#endif
     fold(deep(4u + (round & 3u)));
     for (i = 0; i < 4u; ++i) {
         fold(TIM(TIM2, T_CNT)); /* polling from the main code */
@@ -366,6 +422,19 @@ int main(void)
          * chip from run to run. */
         g_rng = (TIM(TIM2, T_CNT) ^ (g_run * 0x9E3779B1u)) | 1u;
         g_interrupts = 0u;
+#ifdef BS_TEST_FPU
+        if (g_run == CRASH_RUN) {
+            /* The probe, with the interrupt sources stopped. Not before
+             * the first run: on QEMU's STM32 model the timers' periods
+             * grow with the time the machine has run (see the top). */
+            uint32_t lines;
+            test_puts("FPPROBE BEGIN\n");
+            lines = fp_probe_run(test_puts);
+            test_puts("FPPROBE END ");
+            test_put_u32(lines);
+            test_puts("\n");
+        }
+#endif
         __asm__ volatile("cpsid i" ::: "memory");
         timers_start();
         __asm__ volatile("cpsie i" ::: "memory");

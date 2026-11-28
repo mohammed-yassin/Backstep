@@ -79,6 +79,9 @@ run_firmware() {
     make -C firmware replay-irq-fp-test
     step "Recorder: no floating-point instructions in the capture code of a hard-float image"
     python3 scripts/check-recorder-no-fpu.py firmware/build/qemu-mps2-an386/replay_irq_test_fp.elf
+    python3 scripts/check-recorder-no-fpu.py firmware/build/nucleo-f411re/record_irq_hw_fp.elf
+    step "FPU probe: 1,600 edge cases and 10 implementation-defined behaviours, QEMU and the emulator equal the expected file the board is checked against"
+    make -C firmware fp-probe-test
     step "GDB: 30 scripted sessions against backstep gdb (forwards and backwards, breakpoints, watchpoints, the demo bug)"
     make -C firmware gdb-test
     step "Queries: backstep why and timeline trace three example bugs (overrun, stack overflow, race) to their source lines"
@@ -89,6 +92,9 @@ run_firmware() {
     step "Replay: NUCLEO-F411RE interrupt image records 20 runs and a crash on QEMU netduinoplus2, all replay exactly"
     python3 scripts/qemu-nucleo-irq-smoke.py --backstep host/target/release/backstep \
         --elf firmware/build/nucleo-f411re/record_irq_hw.elf
+    step "Replay with the FPU: NUCLEO-F411RE hard-float image on QEMU netduinoplus2, its FPU probe equals the expected file, 20 runs and a crash replay exactly"
+    python3 scripts/qemu-nucleo-irq-smoke.py --backstep host/target/release/backstep \
+        --elf firmware/build/nucleo-f411re/record_irq_hw_fp.elf --fpu
     step "Hardware test scripts: self-test against a simulated board"
     python3 scripts/hil/test_hil_scripts.py
 }

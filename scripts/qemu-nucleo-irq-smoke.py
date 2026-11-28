@@ -13,7 +13,12 @@ fires TIM3 and TIM4 mostly in the first run (see record_irq_hw.c), so the
 three sources are required over all runs here, and in every run on the
 board.
 
-Usage: qemu-nucleo-irq-smoke.py --backstep <backstep> --elf <record_irq_hw.elf>
+With --fpu the image is record_irq_hw_fp.elf (hard float, M7) and the
+check is scripts/hil/m7_nucleo_f411re.py: the floating-point probe the
+image prints first must equal firmware/common/fp_probe_expected.txt (on
+QEMU's STM32F405 model, as on the board), then the same recording checks.
+
+Usage: qemu-nucleo-irq-smoke.py --backstep <backstep> --elf <record_irq_hw.elf> [--fpu]
 
 SPDX-License-Identifier: MIT
 """
@@ -35,6 +40,7 @@ def main() -> int:
     ap.add_argument("--backstep", required=True)
     ap.add_argument("--elf", required=True)
     ap.add_argument("--timeout", type=float, default=300.0)
+    ap.add_argument("--fpu", action="store_true", help="the hard-float image: check with the M7 script")
     args = ap.parse_args()
     backstep = str(Path(args.backstep).resolve())
     elf = Path(args.elf).resolve()
@@ -54,7 +60,7 @@ def main() -> int:
         finally:
             qemu.terminate()
             qemu.wait()
-        r = subprocess.run([sys.executable, str(HERE / "hil" / "m4_nucleo_f411re.py"), "--from-file",
+        r = subprocess.run([sys.executable, str(HERE / "hil" / ("m7_nucleo_f411re.py" if args.fpu else "m4_nucleo_f411re.py")), "--from-file",
                             str(usart), "--backstep", backstep, "--elf", str(elf),
                             "--out-dir", tmp, "--sources-overall"], capture_output=True, text=True)
         print(r.stdout.strip())

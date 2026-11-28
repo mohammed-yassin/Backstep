@@ -58,7 +58,10 @@ from FPDSCR). The SCS gains CPACR, FPCCR, FPCAR, FPDSCR and MVFR0-2.
 differential test compares against QEMU 8.2's `cortex-m4`, so where the
 architecture is UNPREDICTABLE or ambiguous the emulator does what QEMU
 does, and each such case is queued for the board in
-[HARDWARE_VERIFICATION.md](../HARDWARE_VERIFICATION.md):
+[HARDWARE_VERIFICATION.md](../HARDWARE_VERIFICATION.md). The
+floating-point probe (`firmware/common/fp_probe.c`) tests all but the
+first on the chip as `FPX` lines; CI checks that QEMU and the emulator
+print the same:
 
 - CPACR: only the cp10 field is checked, and the reserved value 0b10
   denies access (UNPREDICTABLE in the architecture; never tested

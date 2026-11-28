@@ -24,6 +24,8 @@ M1 = HERE / "m1_nucleo_f411re.py"
 M2 = HERE / "m2_nucleo_f411re.py"
 M3 = HERE / "m3_nucleo_f411re.py"
 M4 = HERE / "m4_nucleo_f411re.py"
+M7 = HERE / "m7_nucleo_f411re.py"
+EXPECTED_FP = HERE.parents[1] / "firmware/common/fp_probe_expected.txt"
 
 
 def fake_recording(sources: list[int], nested: int) -> bytes:
@@ -63,6 +65,17 @@ def m4_console(runs: int = 20, sources=(15, 45, 46), crash: bool = True, damage_
     lines += ["PASS 20 recordings complete", "PASS crash recording complete" if crash else
               "FAIL crash recording complete", "RESULT PASS" if crash else "RESULT FAIL"]
     return lines
+
+
+def m7_console(probe: list[str] | None = None, count_delta: int = 0, **m4_args) -> list[str]:
+    """The hard-float image's console: the M4 runs, with the FP probe
+    before the crash run (QEMU's output unless `probe` is given)."""
+    if probe is None:
+        probe = EXPECTED_FP.read_text().splitlines()
+    lines = m4_console(**m4_args)
+    at = lines.index("BSREC RUN 21") if "BSREC RUN 21" in lines else len(lines) - 3
+    block = ["FPPROBE BEGIN", *probe, f"FPPROBE END {len(probe) + count_delta}"]
+    return lines[:at] + block + lines[at:]
 
 
 def fake_board(master_fd: int, lines: list[str], period_s: float) -> None:
@@ -205,6 +218,27 @@ def main() -> int:
         for name, lines, expect, stub, more in m4_cases:
             results.append(run_case(name, lines, 0.002, "", expect, script=M4,
                                     extra=out4 + ["--backstep", str(stub)] + more))
+
+        # M7: the FP probe against the expected file, then the M4 checks.
+        probe = EXPECTED_FP.read_text().splitlines()
+        wrong_fp = [l.replace(" 7F800000 ", " 7F800001 ", 1) if i == 2 else l for i, l in enumerate(probe)]
+        wrong_fpx = [l[:-8] + "3F800000" if l.startswith("FPX immediate-stacking-s0") else l for l in probe]
+        assert wrong_fp != probe and wrong_fpx != probe
+        out7 = ["--out-dir", str(Path(tmp) / "m7"), "--elf", "unused.elf"]
+        m7_cases = [
+            ("m7: healthy board, probe equal and 21 recordings replay, passes", m7_console(), True, stubs["ok"]),
+            ("m7: one arithmetic result differing fails", m7_console(wrong_fp), False, stubs["ok"]),
+            ("m7: one implementation-defined behaviour differing fails", m7_console(wrong_fpx), False,
+             stubs["ok"]),
+            ("m7: a probe line lost fails", m7_console(probe[:100] + probe[101:], 1), False, stubs["ok"]),
+            ("m7: FPU disabled fails", m7_console(["FPX fpu-disabled 00000000"]), False, stubs["ok"]),
+            ("m7: the integer-only image (no probe) fails", m4_console(), False, stubs["ok"]),
+            ("m7: one run diverging fails", m7_console(), False, diverge7),
+            ("m7: silent board fails", [], False, stubs["ok"]),
+        ]
+        for name, lines, expect, stub in m7_cases:
+            results.append(run_case(name, lines, 0.0005, "", expect, script=M7,
+                                    extra=out7 + ["--backstep", str(stub)]))
     print(f"hil script self-test: {sum(results)}/{len(results)} cases correct")
     return 0 if all(results) else 1
 

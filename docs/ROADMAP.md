@@ -19,7 +19,7 @@ Status legend: **Done** (merged, automated criteria met) ·
 | M4 | Interrupts and faults | Done (hardware check pending) |
 | M5 | GDB with step-back, v0.1 release | Done (v0.1.0; binaries published when the tag is pushed) |
 | M6 | "Who wrote this?" queries | Done |
-| M7 | Real-world STM32 firmware (FPU, DMA, HAL) | Planned |
+| M7 | Real-world STM32 firmware (FPU, DMA, HAL) | In progress |
 | M8 | FreeRTOS | Planned |
 | M9 | Field flight recorder | Planned |
 | M10 | mkdbg interoperability | Planned |
@@ -194,6 +194,20 @@ It also checks a crash's fault, its cause, and the call that led to it.
   each traced to the correct source line by automated tests.
 
 ## M7: Real-world STM32 firmware
+
+**Status: in progress.**
+
+- Part 1: the floating-point unit in the emulator, checked against QEMU
+  on 1,000,000 floating-point instructions in CI
+  ([ADR 0012](adr/0012-floating-point.md)).
+- Part 2: extended exception frames and lazy FP state preservation.
+- Part 3: recording and replaying hard-float firmware (recording format
+  version 3).
+- Part 4: the NUCLEO-F411RE FPU check: a probe of 1,600 edge cases and 10
+  implementation-defined behaviours that QEMU and the emulator agree on,
+  and 20 hard-float recordings from the board
+  (`scripts/hil/m7_nucleo_f411re.py`, pending on the board).
+- Next: DMA, then STM32 HAL and STM32CubeIDE projects.
 
 **Acceptance criteria**
 - Floating-point unit: 1,000,000 differential tests against QEMU pass.
