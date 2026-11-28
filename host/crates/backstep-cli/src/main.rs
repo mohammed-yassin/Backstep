@@ -151,7 +151,23 @@ fn inspect(path: &PathBuf) -> Result<ExitCode, ExitCode> {
             r.address
         );
     }
-    println!("  peripheral loads {}", rec.events.len());
+    let dma_loads = rec
+        .events
+        .iter()
+        .filter(|e| rec.dma.iter().any(|&(b, s)| e.address.wrapping_sub(b) < s))
+        .count();
+    println!(
+        "  peripheral loads {}{}",
+        rec.events.len(),
+        if dma_loads > 0 {
+            format!(" ({dma_loads} from DMA buffers)")
+        } else {
+            String::new()
+        }
+    );
+    for &(base, size) in &rec.dma {
+        println!("  DMA buffer      {size} bytes at {base:#010x}");
+    }
     println!("  interrupts      {}", rec.irqs.len());
     println!(
         "  end             lr {:#010x}, sp {:#010x}, RAM CRC-32 {:08X}",

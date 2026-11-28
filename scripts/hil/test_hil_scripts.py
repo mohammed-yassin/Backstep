@@ -25,6 +25,7 @@ M2 = HERE / "m2_nucleo_f411re.py"
 M3 = HERE / "m3_nucleo_f411re.py"
 M4 = HERE / "m4_nucleo_f411re.py"
 M7 = HERE / "m7_nucleo_f411re.py"
+M7_DMA = HERE / "m7_dma_nucleo_f411re.py"
 EXPECTED_FP = HERE.parents[1] / "firmware/common/fp_probe_expected.txt"
 
 
@@ -76,6 +77,43 @@ def m7_console(probe: list[str] | None = None, count_delta: int = 0, **m4_args) 
     at = lines.index("BSREC RUN 21") if "BSREC RUN 21" in lines else len(lines) - 3
     block = ["FPPROBE BEGIN", *probe, f"FPPROBE END {len(probe) + count_delta}"]
     return lines[:at] + block + lines[at:]
+
+
+def fake_dma_recording(dma_loads: int, irqs: int) -> bytes:
+    """A minimal version 4 recording: MMIO events (dma_loads of them in the
+    DMA buffer), IRQS (21-word events) and DMAR."""
+    import struct
+    import zlib
+    base = 0x20000200
+    events = [(base + 4 * (i % 64), i, 0x08000100, 4) for i in range(dma_loads)]
+    events.append((0x40026400, 0x20, 0x08000200, 4))  # a peripheral load
+    mmio = struct.pack("<2I", len(events), 0) + b"".join(struct.pack("<4I", *e) for e in events)
+    irq = struct.pack("<3I", irqs, 0, 0x20020000) + b"".join(
+        struct.pack("<21I", 15, *([0] * 16), 0x01000000, 0, 0, 0xFFFFFFFF) for _ in range(irqs))
+    dmar = struct.pack("<3I", 1, base, 256)
+    parts = [(b"MMIO", mmio), (b"IRQS", irq), (b"DMAR", dmar)]
+    body = struct.pack("<4I", 0x43525342, 4, 16, len(parts))
+    for kind, payload in parts:
+        body += kind + struct.pack("<I", len(payload)) + payload + struct.pack("<I", zlib.crc32(payload))
+    return body + struct.pack("<I", zlib.crc32(body))
+
+
+def m7_dma_console(runs: int = 10, transfers: int = 16, short_run: int = 0, quiet_run: int = 0,
+                   none_run: int = 0, no_dma_run: int = 0) -> list[str]:
+    import zlib
+    lines = ["BACKSTEP-M7 NUCLEO-F411RE DMA record and replay test", "PASS DMA buffer registered"]
+    for n in range(1, runs + 1):
+        done = transfers - 3 if n == short_run else transfers
+        lines += [f"BSREC RUN {n}", f"dma transfers {done} of 16 polls 40"]
+        if n == none_run:
+            lines.append("BSREC NONE loads 5000 dropped 904 interrupts 40")
+            continue
+        data = fake_dma_recording(0 if n == no_dma_run else 30, 0 if n == quiet_run else 5)
+        hexed = data.hex().upper()
+        block = [hexed[i:i + 64] for i in range(0, len(hexed), 64)]
+        lines += [f"BSREC BEGIN {len(data)}", *block, f"BSREC END 0x{zlib.crc32(data):08X}"]
+    lines += ["PASS every run recorded", "RESULT PASS"]
+    return lines
 
 
 def fake_board(master_fd: int, lines: list[str], period_s: float) -> None:
@@ -239,6 +277,34 @@ def main() -> int:
         for name, lines, expect, stub in m7_cases:
             results.append(run_case(name, lines, 0.0005, "", expect, script=M7,
                                     extra=out7 + ["--backstep", str(stub)]))
+
+        # M7 DMA: 10 runs, each a recording with loads from the DMA buffer.
+        diverge4 = Path(tmp) / "backstep-diverge4"
+        diverge4.write_text(f"#!{sys.executable}\nimport sys\nbad = 'run-4.' in sys.argv[3]\n"
+                            "print('replay: stub') if not bad else print('replay: diverged', file=sys.stderr)\n"
+                            "sys.exit(1 if bad else 0)\n")
+        diverge4.chmod(0o755)
+        out_dma = ["--out-dir", str(Path(tmp) / "m7dma"), "--elf", "unused.elf"]
+        dma_cases = [
+            ("m7 dma: healthy board, 10 runs replay, passes", m7_dma_console(), True, stubs["ok"], []),
+            ("m7 dma: one run diverging fails", m7_dma_console(), False, diverge4, []),
+            ("m7 dma: a run with missing transfers fails", m7_dma_console(short_run=6), False, stubs["ok"], []),
+            ("m7 dma: ...but not without a DMA controller (QEMU)", m7_dma_console(short_run=6), True,
+             stubs["ok"], ["--no-dma"]),
+            ("m7 dma: a run without interrupts fails on the board", m7_dma_console(quiet_run=3), False,
+             stubs["ok"], []),
+            ("m7 dma: ...but not over all runs (QEMU)", m7_dma_console(quiet_run=3), True, stubs["ok"],
+             ["--no-dma"]),
+            ("m7 dma: a run without loads from the buffer fails", m7_dma_console(no_dma_run=2), False,
+             stubs["ok"], []),
+            ("m7 dma: a run the board could not record fails", m7_dma_console(none_run=8), False,
+             stubs["ok"], []),
+            ("m7 dma: only 9 runs fails", m7_dma_console(runs=9), False, stubs["ok"], []),
+            ("m7 dma: silent board fails", [], False, stubs["ok"], []),
+        ]
+        for name, lines, expect, stub, more in dma_cases:
+            results.append(run_case(name, lines, 0.002, "", expect, script=M7_DMA,
+                                    extra=out_dma + ["--backstep", str(stub)] + more))
     print(f"hil script self-test: {sum(results)}/{len(results)} cases correct")
     return 0 if all(results) else 1
 

@@ -82,6 +82,8 @@ run_firmware() {
     python3 scripts/check-recorder-no-fpu.py firmware/build/nucleo-f411re/record_irq_hw_fp.elf
     step "FPU probe: 1,600 edge cases and 10 implementation-defined behaviours, QEMU and the emulator equal the expected file the board is checked against"
     make -C firmware fp-probe-test
+    step "DMA: a buffer written behind the CPU's back (through QEMU's GDB stub), 10 of 10 runs replay exactly; changed DMA loads and a missing DMAR chunk detected"
+    make -C firmware replay-dma-test
     step "GDB: 30 scripted sessions against backstep gdb (forwards and backwards, breakpoints, watchpoints, the demo bug)"
     make -C firmware gdb-test
     step "Queries: backstep why and timeline trace three example bugs (overrun, stack overflow, race) to their source lines"
@@ -95,6 +97,9 @@ run_firmware() {
     step "Replay with the FPU: NUCLEO-F411RE hard-float image on QEMU netduinoplus2, its FPU probe equals the expected file, 20 runs and a crash replay exactly"
     python3 scripts/qemu-nucleo-irq-smoke.py --backstep host/target/release/backstep \
         --elf firmware/build/nucleo-f411re/record_irq_hw_fp.elf --fpu
+    step "DMA: NUCLEO-F411RE DMA image on QEMU netduinoplus2 (no DMA model there), 10 recordings with trapped buffer loads replay exactly"
+    python3 scripts/qemu-nucleo-irq-smoke.py --backstep host/target/release/backstep \
+        --elf firmware/build/nucleo-f411re/record_dma_hw.elf --dma
     step "Hardware test scripts: self-test against a simulated board"
     python3 scripts/hil/test_hil_scripts.py
 }

@@ -346,6 +346,13 @@ impl Cpu {
 
     fn read(&mut self, bus: &mut dyn Bus, pc: u32, address: u32, size: u8) -> Result<u32, Stop> {
         self.unaligned_trap(pc, address, size)?;
+        if !self.memory.devices().is_empty() && self.memory.is_device(address, size) {
+            let v = bus
+                .read(address, size)
+                .map_err(|fault| Stop::BusFault { pc, fault })?;
+            self.memory.shadow(address, size, v, false);
+            return Ok(v);
+        }
         if let Some(v) = self.memory.read(address, size) {
             return Ok(v);
         }
@@ -360,6 +367,12 @@ impl Cpu {
         self.unaligned_trap(pc, address, size)?;
         if self.exceptions && Self::is_scs(address) {
             return self.scs_write(pc, address, size, value);
+        }
+        if !self.memory.devices().is_empty() && self.memory.is_device(address, size) {
+            bus.write(address, size, value)
+                .map_err(|fault| Stop::BusFault { pc, fault })?;
+            self.memory.shadow(address, size, value, true);
+            return Ok(());
         }
         match self.memory.write(address, size, value) {
             Some(true) => Ok(()),

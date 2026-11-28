@@ -18,7 +18,13 @@ check is scripts/hil/m7_nucleo_f411re.py: the floating-point probe the
 image prints first must equal firmware/common/fp_probe_expected.txt (on
 QEMU's STM32F405 model, as on the board), then the same recording checks.
 
-Usage: qemu-nucleo-irq-smoke.py --backstep <backstep> --elf <record_irq_hw.elf> [--fpu]
+With --dma the image is record_dma_hw.elf and the check is
+scripts/hil/m7_dma_nucleo_f411re.py --no-dma: QEMU's STM32F405 does not
+model the DMA controller, so its transfers never complete, but the 10
+recordings, with the loads from the registered DMA buffer trapped, must
+replay exactly.
+
+Usage: qemu-nucleo-irq-smoke.py --backstep <backstep> --elf <record_irq_hw.elf> [--fpu | --dma]
 
 SPDX-License-Identifier: MIT
 """
@@ -41,6 +47,7 @@ def main() -> int:
     ap.add_argument("--elf", required=True)
     ap.add_argument("--timeout", type=float, default=300.0)
     ap.add_argument("--fpu", action="store_true", help="the hard-float image: check with the M7 script")
+    ap.add_argument("--dma", action="store_true", help="the DMA image: check with the M7 DMA script")
     args = ap.parse_args()
     backstep = str(Path(args.backstep).resolve())
     elf = Path(args.elf).resolve()
@@ -60,9 +67,14 @@ def main() -> int:
         finally:
             qemu.terminate()
             qemu.wait()
-        r = subprocess.run([sys.executable, str(HERE / "hil" / ("m7_nucleo_f411re.py" if args.fpu else "m4_nucleo_f411re.py")), "--from-file",
+        if args.dma:
+            script, mode = "m7_dma_nucleo_f411re.py", "--no-dma"
+        else:
+            script = "m7_nucleo_f411re.py" if args.fpu else "m4_nucleo_f411re.py"
+            mode = "--sources-overall"
+        r = subprocess.run([sys.executable, str(HERE / "hil" / script), "--from-file",
                             str(usart), "--backstep", backstep, "--elf", str(elf),
-                            "--out-dir", tmp, "--sources-overall"], capture_output=True, text=True)
+                            "--out-dir", tmp, mode], capture_output=True, text=True)
         print(r.stdout.strip())
         ok = r.returncode == 0
         if not ok:

@@ -48,6 +48,19 @@ its format version, and the tools say when they cannot read it).
   the emulator both give the expected file, and runs the image on QEMU's
   STM32F405.
 
+- DMA buffers: `bs_record_dma_buffer(buf, size)` (with `BS_DMA_BUFFER`
+  for the alignment) names a buffer a DMA controller writes. While
+  recording, the CPU's accesses to it are trapped like peripheral
+  accesses and its loads are logged, so replay reads what the CPU read
+  ([ADR 0013](docs/adr/0013-dma-buffers.md)). Up to four buffers.
+- The MPU trap emulates LDM/STM (16- and 32-bit) and LDRD/STRD, which
+  code reading a DMA buffer uses (and which used to stop the core).
+- `backstep inspect` lists a recording's DMA buffers and how many loads
+  came from them.
+- DMA tests: `scripts/replay-dma-test.py` plays a DMA controller through
+  QEMU's GDB stub; `record_dma_hw.bin` and
+  `scripts/hil/m7_dma_nucleo_f411re.py` use DMA2 on the NUCLEO-F411RE.
+
 ### Fixed
 
 - The recorder gave an interrupt whose stub was preempted at its first
@@ -57,6 +70,8 @@ its format version, and the tools say when they cannot read it).
 
 ### Changed
 
+- Recording format version 4: a `DMAR` chunk lists the DMA buffers, whose
+  bytes count as zeros in the end RAM checksum. Version 3 is still read.
 - Recording format version 3: an `FPUS` chunk, and FPCCR in every
   interrupt event (which tells replay whether an interrupt tail-chained).
   Versions 1 and 2 are still read; a version 2 recording made with the

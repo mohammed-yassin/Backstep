@@ -26,7 +26,67 @@ static struct {
     uint32_t irq_dropped;
     uint32_t state;
     uint32_t ok;
+    struct bs_dma_region dma[BS_DMA_REGIONS_MAX]; /* as registered at the start */
+    uint32_t dma_count;
 } g_rec BS_STATE;
+
+/* Registered DMA buffers (bs_record_dma_buffer). */
+static struct bs_dma_region g_dma[BS_DMA_REGIONS_MAX] BS_STATE;
+static uint32_t g_dma_count BS_STATE;
+
+int bs_record_dma_buffer(const void *buffer, uint32_t size)
+{
+    uint32_t base = (uint32_t)(uintptr_t)buffer;
+    if (g_dma_count >= BS_DMA_REGIONS_MAX || size < 32u || (size & (size - 1u)) != 0u ||
+        (base & (size - 1u)) != 0u) {
+        return -1;
+    }
+    g_dma[g_dma_count].base = base;
+    g_dma[g_dma_count].size = size;
+    g_dma_count++;
+    return 0;
+}
+
+void bs_record_dma_clear(void)
+{
+    g_dma_count = 0u;
+}
+
+/* CRC-32 of [address, address + length) with the DMA buffers' bytes
+ * taken as zeros. */
+static uint32_t crc_without_dma(uint32_t crc, uint32_t address, uint32_t length)
+{
+    static const uint8_t zeros[32] = {0};
+    uint32_t end = address + length;
+
+    while (address < end) {
+        uint32_t next = end, i;
+        int dma = 0;
+        for (i = 0; i < g_rec.dma_count; ++i) {
+            uint32_t b = g_rec.dma[i].base, e = g_rec.dma[i].base + g_rec.dma[i].size;
+            if (address >= b && address < e) {
+                dma = 1;
+                next = e < end ? e : end;
+                break;
+            }
+            if (b > address && b < next) {
+                next = b;
+            }
+        }
+        if (dma) {
+            uint32_t n = next - address;
+            while (n != 0u) {
+                uint32_t k = n < sizeof zeros ? n : (uint32_t)sizeof zeros;
+                crc = bs_crc32_update(crc, zeros, k);
+                n -= k;
+            }
+        } else {
+            crc = bs_crc32_update(crc, (const void *)(uintptr_t)address, next - address);
+        }
+        address = next;
+    }
+    return crc;
+}
 
 static uint32_t span(const void *start, const void *end)
 {
@@ -68,6 +128,14 @@ static void record_save(const struct bs_cpu_state *cpu)
     if (bs_mmio_trap_stats()->loads != 0u) {
         g_rec.ok = 0u; /* nothing may be captured before the snapshot */
     }
+    /* The DMA buffers trap from here on (the copy above read them). */
+    for (i = 0; i < g_dma_count; ++i) {
+        g_rec.dma[i] = g_dma[i];
+    }
+    g_rec.dma_count = g_dma_count;
+    if (bs_mmio_trap_dma(g_rec.dma, g_rec.dma_count) != 0) {
+        g_rec.ok = 0u;
+    }
     g_rec.state = REC_RECORDING;
 }
 
@@ -94,11 +162,8 @@ static void record_finish(const struct bs_cpu_state *cpu)
     e->regions[0].length = span(g_rec.cfg.ram_start, g_rec.cfg.ram_end);
     e->regions[1].address = cpu->sp;
     e->regions[1].length = (uint32_t)(uintptr_t)g_rec.cfg.stack_top - cpu->sp;
-    e->ram_crc32 = bs_crc32_update(0u, (const void *)(uintptr_t)e->regions[0].address,
-                                   e->regions[0].length);
-    e->ram_crc32 = bs_crc32_update(e->ram_crc32,
-                                   (const void *)(uintptr_t)e->regions[1].address,
-                                   e->regions[1].length);
+    e->ram_crc32 = crc_without_dma(0u, e->regions[0].address, e->regions[0].length);
+    e->ram_crc32 = crc_without_dma(e->ram_crc32, e->regions[1].address, e->regions[1].length);
     if (g_rec.state == REC_RECORDING) {
         g_rec.state = REC_DONE;
     }
@@ -199,7 +264,7 @@ uint32_t bs_record_write(void (*put)(const void *data, uint32_t len, void *ctx),
     header[0] = BS_REC_MAGIC;
     header[1] = BS_REC_VERSION;
     header[2] = sizeof header;
-    header[3] = 6u; /* chunks */
+    header[3] = 7u; /* chunks */
     emit(&w, header, sizeof header);
     target[0] = g_rec.cfg.target_id;
     target[1] = bs_crc32(g_rec.cfg.image_start, image_len);
@@ -221,6 +286,11 @@ uint32_t bs_record_write(void (*put)(const void *data, uint32_t len, void *ctx),
               g_rec.irq_events * (uint32_t)sizeof(struct bs_irq_event));
     }
     chunk(&w, BS_REC_CHUNK_FPU, g_rec.fp, sizeof g_rec.fp, 0, 0u);
+    {
+        uint32_t count = g_rec.dma_count;
+        chunk(&w, BS_REC_CHUNK_DMA, &count, sizeof count, g_rec.dma,
+              count * (uint32_t)sizeof(struct bs_dma_region));
+    }
     chunk(&w, BS_REC_CHUNK_END, &g_rec.end, sizeof g_rec.end, 0, 0u);
     {
         uint32_t crc = w.file_crc;

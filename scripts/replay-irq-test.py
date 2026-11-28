@@ -196,7 +196,11 @@ def irq_corruptions(data: bytes) -> list[tuple[str, bytes, int]]:
         m3.word(c["IRQS"], IRQS_HEADER + EVENT_BYTES * index + 4 * word_no, change)
 
     for index, where in ((0, "first"), (count // 2, "middle"), (count - 1, "last")):
-        variant(f"pc of the {where} interrupt", 1, lambda c, i=index: field(c, i, 16, lambda v: v + 2))
+        # Elsewhere in the code (64 bytes away). One instruction later is
+        # not always a corruption: after a branch not taken, which changes
+        # nothing but the PC, the interrupt has the same effect there and
+        # its key matches there too.
+        variant(f"pc of the {where} interrupt", 1, lambda c, i=index: field(c, i, 16, lambda v: v ^ 0x40))
         variant(f"r5 of the {where} interrupt", 1, lambda c, i=index: field(c, i, 6, lambda v: v ^ 1))
         variant(f"peripheral-load index of the {where} interrupt", 1,
                 lambda c, i=index: field(c, i, 18, lambda v: v + 1))

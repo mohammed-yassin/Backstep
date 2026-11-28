@@ -13,6 +13,7 @@ Each entry has a script that prints a report block to paste below.
 | M2 | Exclusive monitor: LDREX/STREX and CLREX behave as required; measure STREX to another address, of another size, after a plain store and after an exception | `scripts/hil/m2_nucleo_f411re.py` | Pending |
 | M3 | Record polling code reading real STM32F411 registers, send the recording over the UART, replay it on the PC: every load reproduced, end registers and RAM checksum equal | `scripts/hil/m3_nucleo_f411re.py` | Pending |
 | M4 | Nested interrupts from 3 sources (SysTick, TIM3, TIM4) at random rates recorded on the board: 20 of 20 runs replay exactly on the PC, plus a run ended by a HardFault | `scripts/hil/m4_nucleo_f411re.py` | Pending |
+| M7 | DMA: 10 runs of 16 DMA2 memory-to-memory transfers into a registered buffer, read while and after each transfer and from SysTick interrupts, replay exactly | `scripts/hil/m7_dma_nucleo_f411re.py` | Pending |
 | M7 | Floating point on the STM32F411's FPU gives the emulator's results and FPSCR flags (1,600 cases), including the 10 behaviours where the emulator follows QEMU; 20 hard-float recordings with FP work in the main code and handlers replay exactly, plus a crash run | `scripts/hil/m7_nucleo_f411re.py` | Pending |
 
 ## M0: blinky on NUCLEO-F411RE
@@ -171,5 +172,31 @@ hand). A recording whose replay diverges is a replay bug, as for M4.
 The same image and script run in CI on QEMU's netduinoplus2
 (`scripts/qemu-nucleo-irq-smoke.py --fpu`; its STM32F405 has the same
 FPU). This check depends on the M4 check passing.
+
+**Report:** _not run yet_
+
+## M7: DMA on NUCLEO-F411RE
+
+1. `make -C firmware` and `(cd host && cargo build --release)`
+2. Copy `firmware/build/nucleo-f411re/record_dma_hw.bin` onto the
+   `NODE_F411RE` drive.
+3. `python3 scripts/hil/m7_dma_nucleo_f411re.py <serial-port>`
+4. Press RESET when asked (under a minute). Each of 10 runs makes 16
+   transfers with DMA2 stream 0, memory to memory: 32 words of TIM1's
+   free-running counter into the buffer `g_dma`, which the program
+   registers with `bs_record_dma_buffer()`. The main code reads the
+   buffer while a transfer runs and after it, with LDR, LDRB, LDRH, LDM
+   and LDRD, and SysTick interrupts read it too. The script replays every
+   recording: each must reproduce every load from the buffer, the end
+   registers and the RAM checksum. Every run must complete its 16
+   transfers and be interrupted. Paste the report block here.
+
+What this adds to CI's checks ([ADR 0013](adr/0013-dma-buffers.md)): a
+real DMA controller, whose writes can land between any two CPU
+accesses, including the ones of an LDM. CI plays the DMA through QEMU's
+GDB stub (`make -C firmware replay-dma-test`), and runs this image on
+QEMU's netduinoplus2, which has no DMA model, so its transfers never
+complete there (`scripts/qemu-nucleo-irq-smoke.py --dma`). This check
+depends on the M1 and M4 checks passing.
 
 **Report:** _not run yet_
