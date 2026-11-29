@@ -61,6 +61,8 @@ keeps it small enough for a microcontroller's RAM.
 - `backstep-replay`: the recording format and the replay engine
   ([ADR 0008](adr/0008-recording-format.md); interrupts and faults in
   [ADR 0009](adr/0009-replaying-interrupts.md)).
+- `backstep-mkdbg`: mkdbg incident bundles, read as mkdbg reads them, with
+  a Backstep recording added ([ADR 0017](adr/0017-mkdbg-bundles.md)).
 - `backstep-gdb`: the GDB remote protocol server over a replay timeline
   (reverse debugging, [ADR 0010](adr/0010-reverse-debugging.md)).
 - `backstep-query`: questions answered from the replay: who wrote a

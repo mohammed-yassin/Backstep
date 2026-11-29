@@ -9,6 +9,13 @@ its format version, and the tools say when they cannot read it).
 
 ### Added
 
+- `backstep mkdbg show` and `backstep mkdbg attach`: mkdbg incident
+  bundles. `show` reads one as mkdbg's own readers do (the probe's crash
+  summary, the timeline, the triage verdicts) and checks the Backstep
+  recording it names. `attach` adds a recording to a bundle or an
+  incident directory, changing nothing mkdbg wrote
+  ([guide](docs/MKDBG.md), [ADR 0017](docs/adr/0017-mkdbg-bundles.md)).
+
 - `backstep why <variable>`: the last write to a variable before the end
   of the recording (or `--at` a position): the instruction, source line,
   function and context (main code or which interrupt handler), with the

@@ -175,8 +175,9 @@ first: every change needs tests, and every pull request must pass
 ## Related projects
 
 - [mkdbg](https://github.com/JialongWang1201/mkdbg): crash forensics and
-  probe-free debugging for Cortex-M. Backstep plans to interoperate with
-  it (milestone M10).
+  probe-free debugging for Cortex-M. `backstep mkdbg show` reads its
+  incident bundles as mkdbg does, and `backstep mkdbg attach` keeps a
+  Backstep recording with an incident ([guide](docs/MKDBG.md)).
 - [Renode](https://renode.io) and [QEMU](https://www.qemu.org): full-system
   emulators. Backstep replays real recordings instead of simulating
   peripherals.
