@@ -176,8 +176,11 @@ first: every change needs tests, and every pull request must pass
 
 - [mkdbg](https://github.com/JialongWang1201/mkdbg): crash forensics and
   probe-free debugging for Cortex-M. `backstep mkdbg show` reads its
-  incident bundles as mkdbg does, and `backstep mkdbg attach` keeps a
-  Backstep recording with an incident ([guide](docs/MKDBG.md)).
+  incident bundles as mkdbg does, `backstep mkdbg attach` keeps a
+  Backstep recording with an incident, `backstep mkdbg export` turns a
+  recorded crash into the crash report mkdbg's probe writes, and
+  `backstep mkdbg check` compares a crash report with the replay
+  ([guide](docs/MKDBG.md)).
 - [Renode](https://renode.io) and [QEMU](https://www.qemu.org): full-system
   emulators. Backstep replays real recordings instead of simulating
   peripherals.

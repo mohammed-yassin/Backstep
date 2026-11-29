@@ -211,3 +211,108 @@ fn mkdbg_show_attach_and_check() {
     assert!(err.contains("mkdbg would refuse it"), "{err}");
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn mkdbg_export_and_check_a_crash() {
+    let dir = mkdbg_incident("export");
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
+    let elf = std::path::PathBuf::from(format!(
+        "{root}/backstep-replay/tests/fixtures/irq_ambiguous.elf"
+    ));
+    let out = dir.join("crash-incident");
+    std::fs::create_dir_all(&out).unwrap();
+    let (code, text, err) = run(&[
+        "mkdbg".as_ref(),
+        "export".as_ref(),
+        elf.as_os_str(),
+        dir.join("crash.bsr").as_os_str(),
+        "--out".as_ref(),
+        out.as_os_str(),
+    ]);
+    assert_eq!(code, 0, "{text}{err}");
+    // The bundle mkdbg's probe would write for this fault, read as mkdbg
+    // reads it: INVSTATE at the corrupted call target 0x1000.
+    let bundle = std::fs::read_to_string(out.join("bundle.json")).unwrap();
+    assert!(bundle.starts_with(
+        "{\n  \"halt_signal\": 11,\n  \"halt_signal_name\": \"SIGSEGV\",\n  \"registers\": {"
+    ));
+    let b = backstep_mkdbg::Bundle::parse(bundle.clone()).unwrap();
+    let crash = b.crash().unwrap();
+    assert_eq!(
+        (crash.pc.as_str(), crash.cfsr.as_str()),
+        ("0x00001000", "0x00020000")
+    );
+    assert!(crash.cfsr_decoded.starts_with("INVSTATE"));
+    assert_eq!(
+        b.attachment().unwrap().unwrap().recording,
+        "backstep/crash.bsr"
+    );
+    let (code, text, _) = run(&[
+        "mkdbg".as_ref(),
+        "check".as_ref(),
+        out.as_os_str(),
+        elf.as_os_str(),
+    ]);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("agree") && !text.contains("DIFFER"), "{text}");
+
+    // A dump that disagrees with the replay: mkdbg's pc, then a register.
+    let r5 = bundle
+        .lines()
+        .find(|l| l.trim_start().starts_with("\"r5\""))
+        .unwrap();
+    for (from, to) in [
+        ("\"pc\": \"0x00001000\"", "\"pc\": \"0x00001002\""),
+        (r5, "    \"r5\": \"0xdeadbeef\","),
+        (r5, "    \"r5\": \"0x1deadbeef\","),
+    ] {
+        std::fs::write(out.join("bundle.json"), bundle.replacen(from, to, 1)).unwrap();
+        let (code, text, _) = run(&[
+            "mkdbg".as_ref(),
+            "check".as_ref(),
+            out.as_os_str(),
+            elf.as_os_str(),
+        ]);
+        assert_eq!(code, 1, "{text}");
+        assert!(text.contains("DIFFER"), "{text}");
+    }
+
+    // A recording without a fault, a bundle that exists, a bundle without
+    // a crash dump.
+    let (code, _, err) = run(&[
+        "mkdbg".as_ref(),
+        "export".as_ref(),
+        elf.as_os_str(),
+        dir.join("run.bsr").as_os_str(),
+        "--out".as_ref(),
+        dir.join("x.json").as_os_str(),
+    ]);
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("no fault"), "{err}");
+    let (code, ..) = run(&[
+        "mkdbg".as_ref(),
+        "export".as_ref(),
+        elf.as_os_str(),
+        dir.join("crash.bsr").as_os_str(),
+        "--out".as_ref(),
+        out.as_os_str(),
+    ]);
+    assert_eq!(code, 2, "an existing bundle is not overwritten");
+    let incident = dir.join("incident");
+    let (code, ..) = run(&[
+        "mkdbg".as_ref(),
+        "attach".as_ref(),
+        incident.as_os_str(),
+        dir.join("crash.bsr").as_os_str(),
+    ]);
+    assert_eq!(code, 0);
+    let (code, _, err) = run(&[
+        "mkdbg".as_ref(),
+        "check".as_ref(),
+        incident.as_os_str(),
+        elf.as_os_str(),
+    ]);
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains("no crash summary"), "{err}");
+    std::fs::remove_dir_all(&dir).ok();
+}

@@ -15,6 +15,12 @@ its format version, and the tools say when they cannot read it).
   recording it names. `attach` adds a recording to a bundle or an
   incident directory, changing nothing mkdbg wrote
   ([guide](docs/MKDBG.md), [ADR 0017](docs/adr/0017-mkdbg-bundles.md)).
+- `backstep mkdbg export` and `backstep mkdbg check`: `export` writes the
+  crash report mkdbg's probe would write, in its layout, from a recording
+  that ends in a fault (the faulting registers from the exception frame,
+  checked against the replay; CFSR and its decoding; the stack and a
+  backtrace), with the recording attached. `check` compares a bundle's
+  crash dump with the replay of its attached recording.
 
 - `backstep why <variable>`: the last write to a variable before the end
   of the recording (or `--at` a position): the instruction, source line,

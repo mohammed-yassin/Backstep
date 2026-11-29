@@ -22,7 +22,7 @@ Status legend: **Done** (merged, automated criteria met) ·
 | M7 | Real-world STM32 firmware (FPU, DMA, HAL) | Done |
 | M8 | FreeRTOS | Done |
 | M9 | Field flight recorder | Done |
-| M10 | mkdbg interoperability | In progress |
+| M10 | mkdbg interoperability | Done, except the coordination issue (pending approval) |
 | M11 | MCP server for AI agents | Planned |
 | M12 | v1.0 hardening and launch | Planned |
 
@@ -291,7 +291,7 @@ It also checks a crash's fault, its cause, and the call that led to it.
 
 ## M10: mkdbg interoperability
 
-**Status: in progress.**
+**Status: done, except the coordination issue, which is pending approval.**
 
 **Acceptance criteria**
 - Read and write mkdbg incident bundles; round-trip tests pass on mkdbg's
@@ -306,10 +306,20 @@ It also checks a crash's fault, its cause, and the call that led to it.
     keeps mkdbg's bytes unchanged.
   - Round trips pass on mkdbg's own sample bundle, and on a crash report
     written as mkdbg's tests write one.
-- Next: crash bundles in mkdbg's format written from Backstep crash
-  recordings, and checking a bundle's crash dump against the replay.
+- Part 2:
+  - `backstep mkdbg export` writes the crash report mkdbg's probe writes,
+    in its exact layout, from a recording that ends in a fault, with the
+    recording attached. The registers come from the exception frame and
+    are checked against the replay before they are written.
+  - `backstep mkdbg check` compares a bundle's crash dump with the replay
+    of its recording, register by register.
+  - 9 QEMU crashes (soft-float, hard-float, the flight recorder) export to
+    reports mkdbg's readers accept, with the pc the fault handler saw;
+    `check` agrees with each and reports changed dumps
+    (`scripts/mkdbg-test.py`).
 - The coordination issue is pending: opening it is a post on mkdbg's
-  repository, for this project's maintainer to approve.
+  repository, for this project's maintainer to approve. ADR 0017 lists
+  what it would raise.
 
 ## M11: MCP server for AI agents
 

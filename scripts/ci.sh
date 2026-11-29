@@ -88,6 +88,11 @@ run_firmware() {
         --fp-elf firmware/build/qemu-mps2-an386/replay_irq_test_flight_fp.elf \
         --trap-elf firmware/build/qemu-mps2-an386/mmio_trap_test.elf --traces 4
     python3 scripts/check-recorder-no-fpu.py firmware/build/qemu-mps2-an386/replay_irq_test_flight_fp.elf
+    step "mkdbg: 9 QEMU crashes (soft-float, hard-float, flight recorder) exported as mkdbg crash reports in wire's layout; pc equals the fault handler's; check agrees with the replay and reports changed dumps"
+    python3 scripts/mkdbg-test.py --backstep host/target/release/backstep \
+        --elf firmware/build/qemu-mps2-an386/replay_irq_test.elf \
+        --elf firmware/build/qemu-mps2-an386/replay_irq_test_fp.elf \
+        --elf firmware/build/qemu-mps2-an386/replay_irq_test_flight_fp.elf
     step "FPU probe: 1,600 edge cases and 10 implementation-defined behaviours, QEMU and the emulator equal the expected file the board is checked against"
     make -C firmware fp-probe-test
     step "DMA: a buffer written behind the CPU's back (through QEMU's GDB stub), 10 of 10 runs replay exactly; changed DMA loads and a missing DMAR chunk detected"
