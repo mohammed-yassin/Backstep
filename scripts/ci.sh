@@ -119,6 +119,14 @@ run_firmware() {
     step "FreeRTOS race: backstep why finds the lost update between two tasks and names them"
     python3 scripts/why-test.py --backstep host/target/release/backstep --firmware firmware/build/qemu-mps2-an386 \
         --rtos-race firmware/build/qemu-mps2-an386/rtos_race.elf
+    step "Flight recorder under FreeRTOS: checkpoints from a task, 5 of 5 recordings of the last stretch replay exactly"
+    python3 scripts/replay-flight-test.py --backstep host/target/release/backstep \
+        --elf firmware/build/qemu-mps2-an386/replay_irq_test_flight.elf \
+        --rtos-elf firmware/build/qemu-mps2-an386/rtos_demo_flight.elf \
+        --runs 0 --crashes 0 --resets 0 --watchdogs 0 --traces 0
+    step "Flight recorder on the NUCLEO-F411RE image (QEMU netduinoplus2): a stopped recording survives a reset, one a reset cut short is recovered with an open end, both replay"
+    python3 scripts/qemu-nucleo-irq-smoke.py --backstep host/target/release/backstep \
+        --elf firmware/build/nucleo-f411re/record_irq_hw_flight.elf --flight
     step "FreeRTOS on the NUCLEO-F411RE image: 20 runs recorded from a task on QEMU netduinoplus2, all replay exactly"
     python3 scripts/qemu-nucleo-irq-smoke.py --backstep host/target/release/backstep \
         --elf firmware/build/nucleo-f411re/record_rtos_hw.elf --rtos

@@ -20,6 +20,12 @@
  * Semihosting argument "s=<n>" varies timer 0's period. The recording is
  * written to recording.bsr. scripts/replay-rtos-test.py runs it.
  *
+ * Built with BS_TEST_FLIGHT (rtos_demo_flight.elf, M9), the monitor runs
+ * the flight recorder instead: it starts it, takes a checkpoint from its
+ * own task every 8 events from the interrupt, and stops it after
+ * FLIGHT_ITEMS items. The rings are small, so the recording written is the
+ * last stretch (scripts/replay-flight-test.py --rtos-elf).
+ *
  * SPDX-License-Identifier: MIT
  */
 #include <stdint.h>
@@ -31,6 +37,9 @@
 #include "backstep.h"
 #include "backstep_irq.h"
 #include "backstep_record.h"
+#ifdef BS_TEST_FLIGHT
+#include "backstep_flight.h"
+#endif
 #include "qemu_test.h"
 #include "vectors.h"
 
@@ -54,9 +63,16 @@ static uint32_t g_hash = 0x811C9DC5u;
 static volatile uint32_t g_logged, g_isr_count, g_isr_seen;
 static uint32_t g_seed;
 
+#ifdef BS_TEST_FLIGHT
+#define FLIGHT_ITEMS 400u
+static struct bs_mmio_event g_mmio_ring[512] BS_NOINIT;
+static struct bs_irq_event g_irq_ring[256] BS_NOINIT;
+static uint32_t g_store[8192] BS_NOINIT;
+#else
 static struct bs_mmio_event g_log[4096] BS_STATE;
 static struct bs_irq_event g_irqs[2048] BS_STATE;
 static uint8_t g_ram[65536] BS_STATE;
+#endif
 
 void MemManage_Handler(void) __attribute__((naked));
 void MemManage_Handler(void)
@@ -163,6 +179,74 @@ static void put(const void *data, uint32_t len, void *ctx)
     g_write_ok &= semihost_write(g_handle, data, len) == 0;
 }
 
+#ifdef BS_TEST_FLIGHT
+static void monitor(void *arg)
+{
+    static const char k_name[] = "recording.bsr";
+    struct bs_flight_config cfg;
+    const struct bs_flight_status *st;
+    uint32_t n, bytes, events = 0u;
+    (void)arg;
+
+    cfg.target_id = BS_TARGET_QEMU_MPS2_AN386;
+    cfg.image_start = &__backstep_image_start;
+    cfg.image_end = &__backstep_image_end;
+    cfg.ram_start = &_sdata;
+    cfg.ram_end = &_ebss;
+    cfg.stack_top = &_estack;
+    cfg.stack_bottom = (const void *)((uintptr_t)&_estack - 8192u);
+    cfg.mmio_ring = g_mmio_ring;
+    cfg.mmio_ring_count = sizeof g_mmio_ring / sizeof g_mmio_ring[0];
+    cfg.irq_ring = g_irq_ring;
+    cfg.irq_ring_count = sizeof g_irq_ring / sizeof g_irq_ring[0];
+    cfg.store = g_store;
+    cfg.store_words = sizeof g_store / sizeof g_store[0];
+    if (bs_flight_start(&cfg) != 0) {
+        test_check(0, "flight recorder started");
+        test_finish();
+    }
+    /* ---- recorded, the last stretch kept ---- */
+    while (g_logged < FLIGHT_ITEMS) {
+        if (xQueueReceive(q_isr, &n, 2) == pdTRUE) {
+            g_isr_seen += n;
+            if ((++events & 7u) == 0u) {
+                bs_flight_checkpoint(); /* from this task, on its stack */
+            }
+        }
+    }
+    fold(g_isr_seen);
+    bs_flight_stop();
+    /* ---- not recorded ---- */
+    vTaskSuspendAll();
+    REG32(TIMER0 + T_CTRL) = 0u;
+    g_handle = semihost_open_write(k_name, sizeof k_name - 1u);
+    bytes = bs_flight_write(put, 0);
+    semihost_close(g_handle);
+    st = bs_flight_status();
+    test_puts("flight: checkpoints ");
+    test_put_u32(st->checkpoints);
+    test_puts(" segments ");
+    test_put_u32(st->segments);
+    test_puts(" evicted ");
+    test_put_u32(st->evicted);
+    test_puts(" overflows ");
+    test_put_u32(st->overflows);
+    test_puts(" failed ");
+    test_put_u32(st->failed_snapshots);
+    test_puts(" snapshot ");
+    test_put_u32(st->last_raw_bytes);
+    test_puts(" packed ");
+    test_put_u32(st->last_packed_bytes);
+    test_puts(" loads ");
+    test_put_u32(st->loads);
+    test_puts(" interrupts ");
+    test_put_u32(st->interrupts);
+    test_puts("\n");
+    test_check(bytes != 0u && g_write_ok != 0u, "recording.bsr written");
+    test_check(g_isr_count > 0u, "the interrupt ran");
+    test_finish();
+}
+#else
 static void monitor(void *arg)
 {
     static const char k_name[] = "recording.bsr";
@@ -211,6 +295,7 @@ static void monitor(void *arg)
     test_check(g_isr_count > 0u, "the interrupt ran");
     test_finish();
 }
+#endif
 
 static uint32_t seed_from_cmdline(void)
 {

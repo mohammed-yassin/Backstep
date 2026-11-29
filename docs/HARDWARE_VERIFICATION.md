@@ -13,10 +13,11 @@ Each entry has a script that prints a report block to paste below.
 | M2 | Exclusive monitor: LDREX/STREX and CLREX behave as required; measure STREX to another address, of another size, after a plain store and after an exception | `scripts/hil/m2_nucleo_f411re.py` | Pending |
 | M3 | Record polling code reading real STM32F411 registers, send the recording over the UART, replay it on the PC: every load reproduced, end registers and RAM checksum equal | `scripts/hil/m3_nucleo_f411re.py` | Pending |
 | M4 | Nested interrupts from 3 sources (SysTick, TIM3, TIM4) at random rates recorded on the board: 20 of 20 runs replay exactly on the PC, plus a run ended by a HardFault | `scripts/hil/m4_nucleo_f411re.py` | Pending |
-| M8 | FreeRTOS (four tasks, queues, TIM3 interrupt, tick): 20 of 20 runs recorded from a task replay exactly, each interrupted by the tick and TIM3 | `scripts/hil/m8_nucleo_f411re.py` | Pending |
 | M7 | The STM32CubeIDE HAL example (Debug and Release builds), with Backstep's six setup lines: 5 of 5 runs replay exactly, each interrupted by SysTick and TIM2 | `scripts/hil/m7_cube_nucleo_f411re.py` | Pending |
 | M7 | DMA: 10 runs of 16 DMA2 memory-to-memory transfers into a registered buffer, read while and after each transfer and from SysTick interrupts, replay exactly | `scripts/hil/m7_dma_nucleo_f411re.py` | Pending |
 | M7 | Floating point on the STM32F411's FPU gives the emulator's results and FPSCR flags (1,600 cases), including the 10 behaviours where the emulator follows QEMU; 20 hard-float recordings with FP work in the main code and handlers replay exactly, plus a crash run | `scripts/hil/m7_nucleo_f411re.py` | Pending |
+| M8 | FreeRTOS (four tasks, queues, TIM3 interrupt, tick): 20 of 20 runs recorded from a task replay exactly, each interrupted by the tick and TIM3 | `scripts/hil/m8_nucleo_f411re.py` | Pending |
+| M9 | Flight recorder: a stopped recording survives a software reset and replays exactly; one the independent watchdog cuts short is recovered (an open end) and replays; ring and checkpoint costs (DWT) | `scripts/hil/m9_nucleo_f411re.py` | Pending |
 
 ## M0: blinky on NUCLEO-F411RE
 
@@ -245,5 +246,38 @@ CI runs the same image on QEMU's netduinoplus2
 (`scripts/qemu-nucleo-irq-smoke.py --rtos`). QEMU's STM32 timer model
 fires TIM3 mostly in the first runs, so there TIM3 is required over all
 runs together. This check depends on the M4 check passing.
+
+**Report:** _not run yet_
+
+## M9: Flight recorder on NUCLEO-F411RE
+
+1. `make -C firmware` and `(cd host && cargo build --release)`
+2. Copy `firmware/build/nucleo-f411re/record_irq_hw_flight.bin` onto the
+   `NODE_F411RE` drive.
+3. `python3 scripts/hil/m9_nucleo_f411re.py <serial-port>`
+4. Press RESET when asked. The test takes a few seconds and crosses two
+   resets:
+   - The DWT cycle counter measures a trapped load (plain log and ring)
+     and a checkpoint.
+   - The M4 interrupt work runs under the flight recorder until its
+     history has wrapped. The recording is stopped, then the chip resets
+     from software.
+   - After the restart that recording is sent. It must replay exactly,
+     end state included.
+   - Then the work runs again, with the independent watchdog started and
+     never fed. After the IWDG reset, what the recorder kept is sent: an
+     open-ended recording (format 5) that must replay every recorded
+     event.
+   - RCC_CSR must say that the IWDG reset the chip.
+   - A trapped load may cost at most 5% more in the ring than in a plain
+     log. A checkpoint may cost at most 20 cycles per byte of RAM.
+
+   Paste the report block here.
+
+CI runs the same image on QEMU's netduinoplus2
+(`scripts/qemu-nucleo-irq-smoke.py --flight`). QEMU has neither the DWT
+counter nor an IWDG, so there the costs are not checked, and the image
+resets itself after a second. This check depends on the M1 and M4 checks
+passing.
 
 **Report:** _not run yet_

@@ -21,7 +21,7 @@ Status legend: **Done** (merged, automated criteria met) ·
 | M6 | "Who wrote this?" queries | Done |
 | M7 | Real-world STM32 firmware (FPU, DMA, HAL) | Done |
 | M8 | FreeRTOS | Done |
-| M9 | Field flight recorder | In progress |
+| M9 | Field flight recorder | Done |
 | M10 | mkdbg interoperability | Planned |
 | M11 | MCP server for AI agents | Planned |
 | M12 | v1.0 hardening and launch | Planned |
@@ -250,7 +250,9 @@ It also checks a crash's fault, its cause, and the call that led to it.
 
 ## M9: Field flight recorder
 
-**Status: in progress.**
+**Status: done** (the board check is queued in
+[HARDWARE_VERIFICATION.md](HARDWARE_VERIFICATION.md)). Guide:
+[FLIGHT.md](FLIGHT.md).
 
 **Acceptance criteria**
 - Continuous recording in a ring buffer with periodic snapshots and
@@ -278,7 +280,14 @@ It also checks a crash's fault, its cause, and the call that led to it.
     peripheral load not recorded, or to the reset.
   - Watchdog runs on QEMU replay every recorded event up to the reset, and
     QEMU's trace equals the replay.
-- Next: the NUCLEO-F411RE check; FreeRTOS; a guide.
+- Part 3: the NUCLEO-F411RE check.
+  - `record_irq_hw_flight.bin` measures the costs with the DWT. It sends a
+    stopped recording after a software reset, then one that the
+    independent watchdog cut short (`scripts/hil/m9_nucleo_f411re.py`).
+    Both replay on QEMU's STM32F405.
+  - FreeRTOS works with checkpoints taken from a task: 5 of 5 recordings
+    replay.
+  - A guide, [FLIGHT.md](FLIGHT.md).
 
 ## M10: mkdbg interoperability
 

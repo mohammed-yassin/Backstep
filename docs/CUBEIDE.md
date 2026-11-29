@@ -142,3 +142,9 @@ shorter stretch or raise the macro.
 The NUCLEO-F411RE is the target replay knows by default
 (`BS_CUBE_TARGET`, the memory map `backstep replay` uses). Other STM32F4
 parts need their memory map added to `host/crates/backstep-replay/src/target.rs`.
+
+## The flight recorder
+
+To record all the time and keep the last stretch across a reset
+(`backstep_flight.h`), add the `.noinit_backstep` line after `.backstep`
+in the linker script and see [FLIGHT.md](FLIGHT.md).

@@ -150,6 +150,13 @@ Recording works from a task; replay reproduces every task switch, GDB
 shows the tasks as threads (`info threads`), and `backstep why` names the
 task behind each access. Guide: [docs/FREERTOS.md](docs/FREERTOS.md).
 
+### Flight recorder
+
+`backstep_flight.h` records all the time in a fixed amount of RAM and
+keeps the last stretch: a fault, an assertion or a watchdog reset can be
+replayed afterwards, even after the chip has restarted. Guide:
+[docs/FLIGHT.md](docs/FLIGHT.md).
+
 ### Supported hardware
 
 | Board | Status |

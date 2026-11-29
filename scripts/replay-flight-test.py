@@ -23,13 +23,16 @@ times, the recording written at the end is the last stretch that fit.
   5. Traces: QEMU's instruction trace from the recording's first snapshot
      (a checkpoint late in the run) to its end equals the replay, state for
      state, checkpoints and interrupts included (recorder code left out).
-  6. RAM: the recorder's sections, from the linker map, within --budget.
-  7. Overhead: the cost of a trapped load with the ring (mmio_trap_test's
+  6. FreeRTOS (--rtos-elf): the M8 demo's monitor task runs the flight
+     recorder and takes the checkpoints from its own stack; each recording
+     (the heap and every task in it) replays exactly.
+  7. RAM: the recorder's sections, from the linker map, within --budget.
+  8. Overhead: the cost of a trapped load with the ring (mmio_trap_test's
      MEASURE line) within 5% of M1's, and a checkpoint's cost per byte of
      RAM within the target.
 
 Usage: replay-flight-test.py --backstep B --elf replay_irq_test_flight.elf
-       [--fp-elf ..._fp.elf] [--trap-elf mmio_trap_test.elf] [--runs N]
+       [--fp-elf ..._fp.elf] [--trap-elf mmio_trap_test.elf] [--rtos-elf rtos_demo_flight.elf] [--runs N]
        [--crashes N] [--resets N] [--watchdogs N] [--traces N] [--budget BYTES]
 
 SPDX-License-Identifier: MIT
@@ -98,10 +101,14 @@ def ranges(elf: Path) -> tuple[list[tuple[int, int]], list[tuple[int, int]], dic
 
 
 def qemu(elf: Path, arg: str, work: Path, trace: Path | None = None,
-         functions: dict[str, tuple[int, int]] | None = None, fpu: bool = False) -> str:
+         functions: dict[str, tuple[int, int]] | None = None, fpu: bool = False,
+         rtos: bool = False) -> str:
+    """Run an image on QEMU (an RTOS one with -icount sleep=off: the idle
+    task's WFI skips to the next interrupt)."""
     cmd = ["timeout", "300", "qemu-system-arm", "-machine", "mps2-an386", "-cpu", "cortex-m4",
            "-nographic", "-monitor", "none", "-serial", "stdio",
-           "-semihosting-config", f"enable=on,target=native,arg={arg}", "-icount", "shift=0"]
+           "-semihosting-config", f"enable=on,target=native,arg={arg}",
+           "-icount", "shift=0,sleep=off" if rtos else "shift=0"]
     if trace is not None and functions is not None:
         skip = sorted(r for name, r in functions.items() if name in NOT_TRACED)
         keep, start = [], 0
@@ -190,6 +197,8 @@ def main() -> int:
     ap.add_argument("--elf", required=True, type=Path)
     ap.add_argument("--fp-elf", type=Path)
     ap.add_argument("--trap-elf", type=Path)
+    ap.add_argument("--rtos-elf", type=Path)
+    ap.add_argument("--rtos-runs", type=int, default=5)
     ap.add_argument("--runs", type=int, default=20)
     ap.add_argument("--crashes", type=int, default=5)
     ap.add_argument("--resets", type=int, default=5)
@@ -215,7 +224,7 @@ def main() -> int:
 
     images = [(args.elf, False)] + ([(args.fp_elf, True)] if args.fp_elf else [])
     with tempfile.TemporaryDirectory() as tmp:
-        for elf, fpu in images:
+        for elf, fpu in images if args.runs else []:
             kind = "hard-float " if fpu else ""
             ok = evicted = loads = interrupts = 0
             for seed in range(1, args.runs + 1):
@@ -247,8 +256,9 @@ def main() -> int:
             ok += good and "RESULT PASS" in serial
             if not good:
                 print(f"    crash seed {seed}: {detail}")
-        check(ok == args.crashes, f"{ok} of {args.crashes} crash recordings (stopped in the fault handler) "
-              "replay to the crash")
+        if args.crashes:
+            check(ok == args.crashes, f"{ok} of {args.crashes} crash recordings (stopped in the fault handler) "
+                  "replay to the crash")
 
         ok = 0
         for seed in range(1, args.resets + 1):
@@ -260,8 +270,9 @@ def main() -> int:
             ok += good and "RESULT PASS" in serial
             if not good:
                 print(f"    reset seed {seed}: {detail}")
-        check(ok == args.resets, f"{ok} of {args.resets} recordings survive a reset (SYSRESETREQ), are "
-              "written after the restart and replay exactly")
+        if args.resets:
+            check(ok == args.resets, f"{ok} of {args.resets} recordings survive a reset (SYSRESETREQ), are "
+                  "written after the restart and replay exactly")
 
         ok = 0
         cases = [f"w={seed}" for seed in range(1, args.watchdogs + 1)] + (["w=7:n=8"] if args.watchdogs else [])
@@ -283,9 +294,10 @@ def main() -> int:
                 check("in reset_core ()" in gdb.stdout and "timer1_isr ()" in gdb.stdout,
                       "GDB on a watchdog recording: continue reaches the reset in the timer handler, "
                       "and runs back from it", (gdb.stdout + gdb.stderr)[-400:])
-        check(ok == len(cases), f"{ok} of {len(cases)} recordings a reset cut short (no stop: a "
-              "watchdog, one before the rings first wrap) are recovered after the restart and replay "
-              "every event, to the reset (version 5, open end)")
+        if cases:
+            check(ok == len(cases), f"{ok} of {len(cases)} recordings a reset cut short (no stop: a "
+                  "watchdog, one before the rings first wrap) are recovered after the restart and replay "
+                  "every event, to the reset (version 5, open end)")
 
         for mode, what in (("x", "damaged events"), ("z", "a damaged store")):
             work = Path(tmp) / f"d{mode}"
@@ -323,6 +335,23 @@ def main() -> int:
                   f"segments ({st.get('interrupts', 0)} interrupts)", diff or "")
             log.unlink()
             trace.unlink()
+
+        if args.rtos_elf:
+            ok = evicted = 0
+            for seed in range(1, args.rtos_runs + 1):
+                work = Path(tmp) / f"rtos{seed}"
+                work.mkdir()
+                serial = qemu(args.rtos_elf, f"s={seed}", work, rtos=True)
+                st = status(serial)
+                good, detail = (replay(args.rtos_elf, work / "recording.bsr") if "RESULT PASS" in serial
+                                else (False, serial[-300:]))
+                if good and st.get("evicted", 0) > 0:
+                    ok += 1
+                    evicted += st["evicted"]
+                else:
+                    print(f"    FreeRTOS seed {seed}: {detail if not good else st}")
+            check(ok == args.rtos_runs, f"{ok} of {args.rtos_runs} FreeRTOS flight recordings, checkpoints "
+                  f"taken from a task, replay exactly ({evicted} segments evicted)")
 
     r = subprocess.run([sys.executable, str(HERE / "ram-budget.py"), str(args.elf.with_suffix(".map")),
                         "--budget", str(args.budget)], capture_output=True, text=True)
