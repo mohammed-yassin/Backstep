@@ -55,6 +55,7 @@ NUCLEO_EXCL := $(BUILD)/nucleo-f411re/exclusive_hw.elf
 NUCLEO_REC := $(BUILD)/nucleo-f411re/record_hw.elf
 NUCLEO_REC_IRQ := $(BUILD)/nucleo-f411re/record_irq_hw.elf
 NUCLEO_REC_IRQ_FP := $(BUILD)/nucleo-f411re/record_irq_hw_fp.elf
+NUCLEO_FLIGHT := $(BUILD)/nucleo-f411re/record_irq_hw_flight.elf
 NUCLEO_REC_DMA := $(BUILD)/nucleo-f411re/record_dma_hw.elf
 
 TRAP_SRC := $(ROOT)/recorder/src/thumb_ldst.c $(ROOT)/recorder/src/mpu_trap.c
@@ -74,7 +75,8 @@ CLANG_FLAGS := --target=arm-none-eabi -mthumb -mcpu=cortex-m4 -mfloat-abi=soft \
 all: $(QEMU_ELF) $(QEMU_TRAP) $(CMP_MPU) $(QEMU_IRQ) $(QEMU_IRQ0) $(QEMU_SNAP) $(QEMU_REPLAY) $(QEMU_REPLAY_IRQ) $(QEMU_REPLAY_IRQ_FP) $(QEMU_FLIGHT) $(QEMU_FLIGHT_FP) $(QEMU_FP_PROBE) $(QEMU_REPLAY_DMA) $(QEMU_DEMO) $(QEMU_DEMO_STACK) $(QEMU_DEMO_RACE) $(NUCLEO_ELF) $(NUCLEO_ELF:.elf=.bin) $(NUCLEO_ELF:.elf=.hex) \
      $(NUCLEO_TRAP) $(NUCLEO_TRAP:.elf=.bin) $(NUCLEO_EXCL) $(NUCLEO_EXCL:.elf=.bin) \
      $(NUCLEO_REC) $(NUCLEO_REC:.elf=.bin) $(NUCLEO_REC_IRQ) $(NUCLEO_REC_IRQ:.elf=.bin) \
-     $(NUCLEO_REC_IRQ_FP) $(NUCLEO_REC_IRQ_FP:.elf=.bin) $(NUCLEO_REC_DMA) $(NUCLEO_REC_DMA:.elf=.bin)
+     $(NUCLEO_REC_IRQ_FP) $(NUCLEO_REC_IRQ_FP:.elf=.bin) $(NUCLEO_REC_DMA) $(NUCLEO_REC_DMA:.elf=.bin) \
+     $(NUCLEO_FLIGHT) $(NUCLEO_FLIGHT:.elf=.bin)
 
 $(BUILD)/qemu-mps2-an386/hello.elf: targets/qemu-mps2-an386/hello.c $(COMMON_SRC) targets/qemu-mps2-an386/link.ld common/semihost.h
 	@mkdir -p $(@D)
@@ -257,6 +259,12 @@ $(NUCLEO_REC_IRQ): targets/nucleo-f411re/record_irq_hw.c targets/nucleo-f411re/n
 	    -Wl,-Map=$(@:.elf=.map) -o $@ targets/nucleo-f411re/record_irq_hw.c $(COMMON_SRC) $(RECORD_SRC) -lgcc
 	$(SIZE) $@
 
+$(NUCLEO_FLIGHT): targets/nucleo-f411re/record_irq_hw.c targets/nucleo-f411re/record_irq_hw_flight.h targets/nucleo-f411re/nucleo_test.h $(COMMON_SRC) $(RECORD_SRC) targets/nucleo-f411re/link.ld common/test_harness.h $(ROOT)/recorder/include/backstep_flight.h $(ROOT)/recorder/include/backstep_irq.h
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DBS_TEST_FLIGHT -I targets/nucleo-f411re -I $(ROOT)/recorder/src $(LDFLAGS) -T targets/nucleo-f411re/link.ld \
+	    -Wl,-Map=$(@:.elf=.map) -o $@ targets/nucleo-f411re/record_irq_hw.c $(COMMON_SRC) $(RECORD_SRC) -lgcc
+	$(SIZE) $@
+
 $(NUCLEO_REC_DMA): targets/nucleo-f411re/record_dma_hw.c targets/nucleo-f411re/nucleo_test.h $(COMMON_SRC) $(RECORD_SRC) targets/nucleo-f411re/link.ld common/test_harness.h $(ROOT)/recorder/include/backstep_record.h $(ROOT)/recorder/include/backstep_irq.h $(ROOT)/recorder/include/backstep_mmio.h
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -I targets/nucleo-f411re -I $(ROOT)/recorder/src $(LDFLAGS) -T targets/nucleo-f411re/link.ld \
@@ -307,6 +315,14 @@ $(QEMU_RTOS): $(QEMU_DIR)/rtos_demo.c $(RTOS_DIR)/kernel.a $(COMMON_SRC) $(RECOR
 	    -Wl,-Map=$(@:.elf=.map) -o $@ $(QEMU_DIR)/rtos_demo.c $(COMMON_SRC) $(RECORD_SRC) $(RTOS_DIR)/kernel.a -lgcc
 	$(SIZE) $@
 
+QEMU_RTOS_FLIGHT := $(BUILD)/qemu-mps2-an386/rtos_demo_flight.elf
+$(QEMU_RTOS_FLIGHT): $(QEMU_DIR)/rtos_demo.c $(RTOS_DIR)/kernel.a $(COMMON_SRC) $(RECORD_SRC) $(ROOT)/recorder/include/backstep_flight.h $(ROOT)/recorder/include/backstep_irq.h $(QEMU_DIR)/link.ld common/qemu_test.h common/semihost.h
+	@mkdir -p $(@D)
+	$(CC) $(filter-out $(ARCHFLAGS),$(CFLAGS)) $(FPUFLAGS) $(RTOS_INC) -DBS_TEST_FLIGHT -I $(ROOT)/recorder/src \
+	    $(filter-out $(ARCHFLAGS),$(LDFLAGS)) $(FPUFLAGS) -T $(QEMU_DIR)/link.ld \
+	    -Wl,-Map=$(@:.elf=.map) -o $@ $(QEMU_DIR)/rtos_demo.c $(COMMON_SRC) $(RECORD_SRC) $(RTOS_DIR)/kernel.a -lgcc
+	$(SIZE) $@
+
 QEMU_RTOS_RACE := $(BUILD)/qemu-mps2-an386/rtos_race.elf
 
 $(QEMU_RTOS_RACE): $(QEMU_DIR)/rtos_race.c $(RTOS_DIR)/kernel.a $(COMMON_SRC) $(RECORD_SRC) $(ROOT)/recorder/include/backstep_record.h $(ROOT)/recorder/include/backstep_irq.h $(QEMU_DIR)/link.ld common/qemu_test.h common/semihost.h
@@ -338,7 +354,7 @@ $(NUCLEO_REC_RTOS): targets/nucleo-f411re/record_rtos_hw.c $(NUCLEO_RTOS_DIR)/ke
 	$(SIZE) $@
 
 .PHONY: rtos rtos-test
-rtos: $(QEMU_RTOS) $(QEMU_RTOS_RACE) $(NUCLEO_REC_RTOS) $(NUCLEO_REC_RTOS:.elf=.bin)
+rtos: $(QEMU_RTOS) $(QEMU_RTOS_RACE) $(QEMU_RTOS_FLIGHT) $(NUCLEO_REC_RTOS) $(NUCLEO_REC_RTOS:.elf=.bin)
 
 rtos-test: $(QEMU_RTOS)
 	python3 $(ROOT)/scripts/replay-rtos-test.py --backstep $(ROOT)/host/target/release/backstep \

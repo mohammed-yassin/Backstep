@@ -61,6 +61,15 @@ SECTIONS
         _ebackstep = .;
     } > RAM
 
+    /* The flight recorder's rings and state (M9): not cleared at start-up,
+     * so a recording survives a reset. */
+    .noinit_backstep (NOLOAD) :
+    {
+        . = ALIGN(4);
+        *(.noinit_backstep*)
+        . = ALIGN(4);
+    } > RAM
+
     /* The firmware image in flash: vector table, code, .data initialisers.
      * A recording stores its CRC-32 so replay can check the ELF matches. */
     __backstep_image_start = ORIGIN(FLASH);

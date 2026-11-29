@@ -1,6 +1,6 @@
 # ADR 0016: The flight recorder
 
-**Status:** Accepted (M9, parts 1 and 2)
+**Status:** Accepted (M9)
 
 ## Context
 
@@ -157,6 +157,24 @@ without setting a number to stay under. M9 sets two targets:
 - a trapped load, plain log or ring, costs at most M1's 255 + 5%;
 - a checkpoint costs at most 10 instructions per byte of RAM snapshotted.
 
+**On the NUCLEO-F411RE (part 3).** `record_irq_hw_flight.bin` runs the M4
+interrupt work under the flight recorder and crosses two resets, its
+phase kept in `BS_NOINIT` memory:
+1. The DWT cycle counter measures a trapped load (plain log and ring) and
+   a checkpoint, in a recording that is discarded, because DWT reads
+   cannot be replayed.
+2. A stretch ends with `bs_flight_stop()`, then a reset from software.
+3. After the restart that recording is sent. A second stretch starts the
+   independent watchdog and never feeds it.
+4. After the watchdog reset, the open-ended recording is sent with RCC_CSR,
+   which names the reset's cause.
+
+What the handlers read to decide anything stays in `.bss`, which the
+snapshots hold. On QEMU, which models no IWDG, the image resets itself
+after a second. **FreeRTOS** needs nothing new: the M8 demo's monitor
+task takes the checkpoints on its own stack (PSP), and the heap, with
+every task's stack in it, packs from 57.7 KB into about 2.2 KB.
+
 ## Results
 
 `scripts/replay-flight-test.py`, on QEMU:
@@ -170,6 +188,8 @@ without setting a number to stay under. M9 sets two targets:
 | Damaged events, damaged store after the reset; an overflowed segment | all refused, nothing written |
 | QEMU's trace vs the replay, state for state, from a late checkpoint (4 runs: soft float, hard float, crash, watchdog) | identical, 0.36 to 0.75 million states each, checkpoints and interrupts included |
 | Open ends cut from a QEMU recording at 3 points (`tests/timeline.rs`) | each replays the full recording's states up to the first load not recorded |
+| FreeRTOS demo, checkpoints from a task (part 3) | 5 of 5 recordings replay exactly |
+| The NUCLEO-F411RE image on QEMU's STM32F405 (part 3) | the stopped recording (after a software reset) and the open-ended one (after the image's reset in place of the watchdog) both replay; recorder RAM 38,096 bytes, budget 40,960 |
 | A trapped load (mmio_trap_test) | 261 instructions, plain log and ring (target 267) |
 | A checkpoint, 8.6 KB of RAM (packed into 748 bytes) | 8.1 instructions per byte (target 10): about 70 k instructions with interrupts masked |
 | Recorder RAM, from the linker map | 41,148 bytes, budget 45,056 |

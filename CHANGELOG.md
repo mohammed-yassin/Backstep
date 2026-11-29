@@ -117,6 +117,12 @@ its format version, and the tools say when they cannot read it).
   not recorded, or to the reset the program requested. `inspect` says so.
 - `scripts/ram-budget.py`: the recorder's RAM from the linker map, against
   a budget.
+- The flight recorder on the NUCLEO-F411RE: `record_irq_hw_flight.bin` and
+  `scripts/hil/m9_nucleo_f411re.py`. They check a stopped recording across
+  a software reset, one that the independent watchdog cut short, and the
+  costs, measured with the DWT. The FreeRTOS demo runs under the flight
+  recorder too (`rtos_demo_flight.elf`), and there is a guide,
+  [docs/FLIGHT.md](docs/FLIGHT.md).
 - Capture in ring mode: `bs_mmio_trap_enable_ring()` and
   `bs_irq_record_start_ring()`, with a callback when the ring is full;
   `bs_irq_record_dropped()`, `bs_record_dma_count()`.

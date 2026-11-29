@@ -32,7 +32,12 @@ replay exactly.
 With --rtos the image is record_rtos_hw.elf (FreeRTOS, M8) and the check
 is scripts/hil/m8_nucleo_f411re.py: 20 recordings made from a task.
 
-Usage: qemu-nucleo-irq-smoke.py --backstep <backstep> --elf <record_irq_hw.elf> [--fpu | --dma | --cube | --rtos]
+With --flight the image is record_irq_hw_flight.elf (the flight recorder,
+M9) and the check is scripts/hil/m9_nucleo_f411re.py --qemu: a recording
+written after a reset from software, and one a reset cut short (QEMU has
+no IWDG: the image resets itself), replay.
+
+Usage: qemu-nucleo-irq-smoke.py --backstep <backstep> --elf <record_irq_hw.elf> [--fpu | --dma | --cube | --rtos | --flight]
 
 SPDX-License-Identifier: MIT
 """
@@ -58,6 +63,7 @@ def main() -> int:
     ap.add_argument("--dma", action="store_true", help="the DMA image: check with the M7 DMA script")
     ap.add_argument("--cube", action="store_true", help="the CubeIDE HAL example: check with the M7 cube script")
     ap.add_argument("--rtos", action="store_true", help="the FreeRTOS image: check with the M8 script")
+    ap.add_argument("--flight", action="store_true", help="the flight recorder image: check with the M9 script")
     args = ap.parse_args()
     backstep = str(Path(args.backstep).resolve())
     elf = Path(args.elf).resolve()
@@ -82,6 +88,8 @@ def main() -> int:
             script, mode = "m7_dma_nucleo_f411re.py", "--no-dma"
         elif args.rtos:
             script, mode = "m8_nucleo_f411re.py", "--sources-overall"
+        elif args.flight:
+            script, mode = "m9_nucleo_f411re.py", "--qemu"
         elif args.cube:
             script, mode = "m7_cube_nucleo_f411re.py", "--sources-overall"
             extra = ["--release"] if "Release" in elf.parts else []

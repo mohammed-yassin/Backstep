@@ -28,6 +28,15 @@
  * replay`. In CI the same image runs on QEMU's netduinoplus2
  * (scripts/qemu-nucleo-irq-smoke.py).
  *
+ * Built with BS_TEST_FLIGHT (record_irq_hw_flight.elf, M9), the same work
+ * runs under the flight recorder, across resets (record_irq_hw_flight.h):
+ * first a measurement of its costs with the DWT cycle counter (not kept);
+ * then a stretch the history wraps in, ended by bs_flight_stop() and a
+ * reset from software; after the restart that recording is sent (BSREC
+ * RUN 1), and a second stretch runs until the independent watchdog resets
+ * the chip; after that restart the open-ended recording is sent (BSREC RUN
+ * 2). scripts/hil/m9_nucleo_f411re.py replays both.
+ *
  * Built with BS_TEST_FPU (record_irq_hw_fp.elf, hard float, M7), the main
  * code and the SysTick and TIM4 handlers also do floating-point work
  * (TIM3's does not), so interrupts and MPU traps happen with a
@@ -43,6 +52,9 @@
 #include "backstep_irq.h"
 #include "backstep_mmio.h"
 #include "backstep_record.h"
+#ifdef BS_TEST_FLIGHT
+#include "backstep_flight.h"
+#endif
 #include "nucleo_test.h"
 #include "vectors.h"
 #ifdef BS_TEST_FPU
@@ -86,12 +98,34 @@ static volatile uint32_t g_flags[3];
 static volatile uint32_t g_shared[16];
 static uint32_t g_buf[48];
 static uint32_t g_run;
+#ifndef BS_TEST_FLIGHT
 static uint32_t g_complete; /* runs recorded and sent */
+#endif
 static void (*volatile g_callback)(void);
 
+#ifdef BS_TEST_FLIGHT
+#define FLIGHT_MMIO 512u
+#define FLIGHT_IRQS 128u
+#define FLIGHT_STORE 4096u
+#define FLIGHT_INTERRUPTS 600u
+static struct bs_mmio_event g_mmio_ring[FLIGHT_MMIO] BS_NOINIT;
+static struct bs_irq_event g_irq_ring[FLIGHT_IRQS] BS_NOINIT;
+static uint32_t g_store[FLIGHT_STORE] BS_NOINIT;
+/* The test's phase, across resets (not read while recording: replay does
+ * not have this memory). */
+#define PHASE_MAGIC 0x4D395048u
+enum { PHASE_STOP = 1u, PHASE_WATCHDOG = 2u };
+static uint32_t g_phase_magic BS_NOINIT;
+static uint32_t g_phase BS_NOINIT;
+/* In .bss, so in the snapshots: what the handlers may read. */
+static uint32_t g_watchdog_run;
+static uint32_t g_watchdog_t0;
+static struct bs_mmio_event g_log[64] BS_STATE; /* the measurement's plain log */
+#else
 static struct bs_mmio_event g_log[2048] BS_STATE;
 static struct bs_irq_event g_irqs[256] BS_STATE;
 static uint8_t g_ram[8192] BS_STATE;
+#endif
 
 __attribute__((naked)) void MemManage_Handler(void)
 {
@@ -152,6 +186,9 @@ static void callback_ok(void)
 void systick_isr(void);
 void tim3_isr(void);
 void tim4_isr(void);
+#ifdef BS_TEST_FLIGHT
+static void watchdog_fallback(void);
+#endif
 void systick_stub(void);
 void tim3_stub(void);
 void tim4_stub(void);
@@ -202,6 +239,9 @@ void tim4_isr(void)
     fold(TIM(TIM4, T_SR));
     g_flags[2]++;
     g_interrupts++;
+#ifdef BS_TEST_FLIGHT
+    watchdog_fallback();
+#endif
 }
 
 BS_IRQ_STUB(systick_stub, systick_isr)
@@ -331,6 +371,7 @@ static void crc_piece(const void *data, uint32_t len, void *ctx)
     *crc = bs_crc32_update(*crc, data, len);
 }
 
+#ifndef BS_TEST_FLIGHT
 /* Send the finished recording; returns 0 if there was none. */
 static uint32_t send_recording(void)
 {
@@ -364,7 +405,31 @@ static uint32_t send_recording(void)
     test_puts("\n");
     return bytes;
 }
+#endif
 
+/* The console, the timers and the interrupt priorities. */
+static void board_init(void)
+{
+    test_uart_init();
+    NT_RCC_APB1ENR |= (1u << 0) | (1u << 1) | (1u << 2); /* TIM2, TIM3, TIM4 */
+    (void)NT_RCC_APB1ENR;
+    TIM(TIM2, T_PSC) = 0u;
+    TIM(TIM2, T_ARR) = 0xFFFFFFFFu;
+    TIM(TIM2, T_EGR) = 1u;
+    TIM(TIM2, T_CR1) = 1u; /* count at the timer clock */
+    TIM(TIM3, T_PSC) = 0u;
+    TIM(TIM4, T_PSC) = 0u;
+    TIM(TIM3, T_DIER) = 1u; /* update interrupt */
+    TIM(TIM4, T_DIER) = 1u;
+    SCB_SHPR3 = (SCB_SHPR3 & 0x00FFFFFFu) | (0x40u << 24); /* SysTick */
+    NVIC_IPR(TIM3_IRQ) = 0x80u;
+    NVIC_IPR(TIM4_IRQ) = 0xC0u;
+    g_callback = callback_ok;
+}
+
+#ifdef BS_TEST_FLIGHT
+#include "record_irq_hw_flight.h"
+#else
 /* The crash run's genuine fault: end the recording here, in HardFault. */
 void bs_mmio_trap_fatal(uint32_t pc, uint32_t reason)
 {
@@ -386,21 +451,7 @@ int main(void)
     struct bs_record_config cfg;
     uint32_t round = 0u;
 
-    test_uart_init();
-    NT_RCC_APB1ENR |= (1u << 0) | (1u << 1) | (1u << 2); /* TIM2, TIM3, TIM4 */
-    (void)NT_RCC_APB1ENR;
-    TIM(TIM2, T_PSC) = 0u;
-    TIM(TIM2, T_ARR) = 0xFFFFFFFFu;
-    TIM(TIM2, T_EGR) = 1u;
-    TIM(TIM2, T_CR1) = 1u; /* count at the timer clock */
-    TIM(TIM3, T_PSC) = 0u;
-    TIM(TIM4, T_PSC) = 0u;
-    TIM(TIM3, T_DIER) = 1u; /* update interrupt */
-    TIM(TIM4, T_DIER) = 1u;
-    SCB_SHPR3 = (SCB_SHPR3 & 0x00FFFFFFu) | (0x40u << 24); /* SysTick */
-    NVIC_IPR(TIM3_IRQ) = 0x80u;
-    NVIC_IPR(TIM4_IRQ) = 0xC0u;
-    g_callback = callback_ok;
+    board_init();
     test_puts("BACKSTEP-M4 NUCLEO-F411RE interrupt record and replay test\n");
 
     cfg.target_id = BS_TARGET_NUCLEO_F411RE;
@@ -456,3 +507,4 @@ int main(void)
     test_finish();
     return 0;
 }
+#endif

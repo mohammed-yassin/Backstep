@@ -28,6 +28,7 @@ M7 = HERE / "m7_nucleo_f411re.py"
 M7_DMA = HERE / "m7_dma_nucleo_f411re.py"
 M7_CUBE = HERE / "m7_cube_nucleo_f411re.py"
 M8 = HERE / "m8_nucleo_f411re.py"
+M9 = HERE / "m9_nucleo_f411re.py"
 EXPECTED_FP = HERE.parents[1] / "firmware/common/fp_probe_expected.txt"
 
 
@@ -159,6 +160,33 @@ def m8_console(runs: int = 20, no_timer_run: int = 0, none_run: int = 0) -> list
         lines += [f"BSREC BEGIN {len(data)}", *block, f"BSREC END 0x{zlib.crc32(data):08X}"]
     lines += ["rtos: interrupts 300", "PASS 20 recordings complete", "PASS the TIM3 interrupt ran", "RESULT PASS"]
     return lines
+
+
+def m9_console(stop: bool = True, watchdog_version: int = 5, iwdg: bool = True, ring: int = 263000,
+               checkpoint: int = 50000) -> list[str]:
+    """The flight recorder test's console: costs, the stopped recording
+    (format 4), the watchdog one (format watchdog_version)."""
+    import struct
+    import zlib
+
+    def block(run: int, version: int) -> list[str]:
+        data = struct.pack("<4I", 0x43525342, version, 16, 7) + bytes(range(64)) * 4
+        hexed = data.hex().upper()
+        return [f"BSREC RUN {run}", "flight: checkpoints 17 segments 4 evicted 13 loads 187 interrupts 126",
+                f"BSREC BEGIN {len(data)}", *[hexed[i:i + 64] for i in range(0, len(hexed), 64)],
+                f"BSREC END 0x{zlib.crc32(data):08X}"]
+    lines = ["BACKSTEP-M9 NUCLEO-F411RE flight recorder test",
+             f"MEASURE flight_cycles_per_1000_loads untrapped=2000 log=262000 ring={ring}",
+             f"MEASURE flight_checkpoint_cycles max={checkpoint} ram_bytes=4396 packed=320",
+             "resetting", "BOOT after the stop and a software reset, RCC_CSR 0x14000000"]
+    lines += block(1, 4) if stop else ["BSREC RUN 1", "BSREC NONE no recording survived the reset"]
+    lines += ["watchdog run: the IWDG resets the chip in 100 ms"]
+    if not iwdg:
+        lines.append("WATCHDOG FALLBACK: no IWDG reset after 1 s, resetting from software")
+    lines.append(f"BOOT after the watchdog run, RCC_CSR 0x{0x24000000 if iwdg else 0x14000000:08X} "
+                 f"IWDG RESET {'yes' if iwdg else 'no'}")
+    lines += block(2, watchdog_version)
+    return lines + ["PASS flight recorder test complete", "RESULT PASS"]
 
 
 def fake_board(master_fd: int, lines: list[str], period_s: float) -> None:
@@ -384,6 +412,32 @@ def main() -> int:
         for name, lines, expect, stub, more in m8_cases:
             results.append(run_case(name, lines, 0.002, "", expect, script=M8,
                                     extra=out_m8 + ["--backstep", str(stub)] + more))
+
+        # M9: the flight recorder across a reset and a watchdog reset. The
+        # stub replays like backstep: a closed end for the stopped
+        # recording, an open end for the watchdog one.
+        m9_stub = Path(tmp) / "backstep-m9"
+        m9_stub.write_text(f"#!{sys.executable}\nimport sys\n"
+                           "print('replay: open end' if 'watchdog' in sys.argv[-1] "
+                           "else 'replay: end state matches the recording')\nprint('replay: PASS')\n")
+        m9_stub.chmod(0o755)
+        out_m9 = ["--out-dir", str(Path(tmp) / "m9"), "--elf", "unused.elf"]
+        m9_cases = [
+            ("m9: healthy board, both recordings replay, passes", m9_console(), True, m9_stub, []),
+            ("m9: a replay diverging fails", m9_console(), False, stubs["diverged"], []),
+            ("m9: no recording after the reset fails", m9_console(stop=False), False, m9_stub, []),
+            ("m9: a watchdog recording without an open end fails", m9_console(watchdog_version=4), False,
+             m9_stub, []),
+            ("m9: no IWDG reset (the fallback) fails on the board", m9_console(iwdg=False), False, m9_stub, []),
+            ("m9: ...but not on QEMU", m9_console(iwdg=False), True, m9_stub, ["--qemu"]),
+            ("m9: a ring 10% slower than the log fails", m9_console(ring=290000), False, m9_stub, []),
+            ("m9: a checkpoint over 20 cycles per byte fails", m9_console(checkpoint=100000), False,
+             m9_stub, []),
+            ("m9: silent board fails", [], False, m9_stub, []),
+        ]
+        for name, lines, expect, stub, more in m9_cases:
+            results.append(run_case(name, lines, 0.002, "", expect, script=M9,
+                                    extra=out_m9 + ["--backstep", str(stub)] + more))
     print(f"hil script self-test: {sum(results)}/{len(results)} cases correct")
     return 0 if all(results) else 1
 
