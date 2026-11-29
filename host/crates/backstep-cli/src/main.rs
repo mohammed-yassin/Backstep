@@ -29,8 +29,8 @@ enum Command {
         file: PathBuf,
     },
     /// Turn the recordings a board sent over its serial port as text
-    /// (between `BSREC BEGIN` and `BSREC END`) back into files: run-<n>.bsr
-    /// after a `BSREC RUN <n>` line, recording.bsr otherwise.
+    /// (between `BSREC BEGIN` and `BSREC END`) back into files: run-N.bsr
+    /// after a `BSREC RUN N` line, recording.bsr otherwise.
     ///
     /// Exit status: 0 all rebuilt, 1 some damaged or not recorded, 2 none
     /// found or unreadable.
