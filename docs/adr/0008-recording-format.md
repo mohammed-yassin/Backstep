@@ -2,7 +2,9 @@
 
 **Status:** Accepted (M3); version 2 adds interrupts (M4,
 [ADR 0009](0009-replaying-interrupts.md)); version 3 adds the
-floating-point state (M7, [ADR 0012](0012-floating-point.md))
+floating-point state (M7, [ADR 0012](0012-floating-point.md)); version 4
+the DMA buffers (M7, [ADR 0013](0013-dma-buffers.md)); version 5 the open
+end (M9, [ADR 0016](0016-flight-recorder.md))
 
 ## Context
 
@@ -76,6 +78,16 @@ Version 2 (M4) has no FPUS chunk and shorter interrupt events; replay
 reads it as a recording without floating-point state, and refuses it if
 its snapshot has the FPU enabled. Version 3 has no DMAR chunk; replay
 reads it as a recording without DMA buffers.
+
+Version 5 (M9) has the chunks of version 4. It is written only for a
+flight recording that a reset ended before `bs_flight_stop()`, which has
+no end state. Its END chunk has the region count 0xFFFFFFFF and every
+other word 0: an open end. Replay then checks no end state. It runs until
+every recorded load and interrupt is used and the program needs a
+peripheral load that was not recorded, asks for a system reset, or has run
+a million more instructions without a load. That position is the end, for
+the debugger and the queries too. An open end in an older version, or a
+version-5 file without one, is malformed.
 
 **The self-check** has two layers:
 

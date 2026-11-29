@@ -15,7 +15,9 @@
 //! `FPUS` (the floating-point state at the start and the end; version 3),
 //! `DMAR` (the DMA buffers; version 4), `END ` (the state replay must
 //! reach). Versions 1 (no `IRQS`), 2 (no `FPUS`) and 3 (no `DMAR`) are
-//! still read.
+//! still read. Version 5 has the chunks of version 4; its `END ` may say
+//! that the recording has an open end (the flight recorder's, after a
+//! reset: no end state, ADR 0016).
 
 use std::fmt;
 
@@ -25,6 +27,10 @@ use backstep_core::crc32::{crc32, update};
 pub const MAGIC: u32 = 0x4352_5342;
 /// The format version this code writes (it also reads versions 1 to 3).
 pub const VERSION: u32 = 4;
+/// The version of a recording with an open end (it reads 1 to 5).
+pub const VERSION_OPEN: u32 = 5;
+/// The `END ` region count of an open end.
+pub const END_OPEN: u32 = 0xFFFF_FFFF;
 /// Most DMA buffers a recording can have (`BS_DMA_REGIONS_MAX`).
 pub const DMA_REGIONS_MAX: usize = 4;
 const FP_STATE_WORDS: usize = 37;
@@ -287,6 +293,10 @@ impl IrqEvent {
 /// The state at the end of the recording.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EndState {
+    /// An open end (version 5): a reset ended the recording, which has no
+    /// end state (`cpu`, `ram_crc32` zero, no regions). Replay runs until
+    /// the program needs a peripheral load that was not recorded.
+    pub open: bool,
     /// Registers (scratch registers stored as 0).
     pub cpu: CpuState,
     /// CRC-32 of the regions' contents, in order.
@@ -437,7 +447,7 @@ pub fn parse(data: &[u8]) -> Result<Recording, FormatError> {
         return Err(FormatError::BadMagic);
     }
     let version = r.u32()?;
-    if !(1..=VERSION).contains(&version) {
+    if !(1..=VERSION_OPEN).contains(&version) {
         return Err(FormatError::UnsupportedVersion(version));
     }
     let trailer = u32::from_le_bytes([
@@ -508,7 +518,7 @@ pub fn parse(data: &[u8]) -> Result<Recording, FormatError> {
     } else {
         Vec::new()
     };
-    let end = parse_end(payloads[payloads.len() - 1])?;
+    let end = parse_end(payloads[payloads.len() - 1], version)?;
     Ok(Recording {
         target_id: target[0],
         image_crc32: target[1],
@@ -691,8 +701,30 @@ fn parse_mmio(p: &[u8]) -> Result<(Vec<MmioEvent>, u32), FormatError> {
     Ok((events, w[1]))
 }
 
-fn parse_end(p: &[u8]) -> Result<EndState, FormatError> {
+fn parse_end(p: &[u8], version: u32) -> Result<EndState, FormatError> {
     let w = words(p);
+    let open = w.len() == CPU_WORDS + 2 + 4 && w[CPU_WORDS + 1] == END_OPEN;
+    if open != (version == VERSION_OPEN) {
+        return Err(malformed(if open {
+            "an open end before version 5"
+        } else {
+            "version 5 without an open end"
+        }));
+    }
+    if open {
+        if w.iter()
+            .enumerate()
+            .any(|(i, &v)| i != CPU_WORDS + 1 && v != 0)
+        {
+            return Err(malformed("an open END with an end state"));
+        }
+        return Ok(EndState {
+            open: true,
+            cpu: CpuState::from_words(&w[..CPU_WORDS]),
+            ram_crc32: 0,
+            regions: Vec::new(),
+        });
+    }
     if w.len() != CPU_WORDS + 2 + 4 || w[CPU_WORDS + 1] > 2 {
         return Err(malformed("END size"));
     }
@@ -701,6 +733,7 @@ fn parse_end(p: &[u8]) -> Result<EndState, FormatError> {
         .map(|i| (w[CPU_WORDS + 2 + 2 * i], w[CPU_WORDS + 3 + 2 * i]))
         .collect();
     Ok(EndState {
+        open: false,
         cpu: CpuState::from_words(&w[..CPU_WORDS]),
         ram_crc32: w[CPU_WORDS],
         regions,
@@ -725,7 +758,8 @@ fn push_chunk(out: &mut Vec<u8>, t: [u8; 4], payload: &[u8]) {
 pub fn write(rec: &Recording) -> Vec<u8> {
     let len32 = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
     let mut out = Vec::new();
-    push_words(&mut out, &[MAGIC, VERSION, 16, 7]);
+    let version = if rec.end.open { VERSION_OPEN } else { VERSION };
+    push_words(&mut out, &[MAGIC, version, 16, 7]);
     let mut target = Vec::new();
     push_words(
         &mut target,
@@ -813,7 +847,12 @@ pub fn write(rec: &Recording) -> Vec<u8> {
 
     let mut end = Vec::new();
     push_words(&mut end, &rec.end.cpu.words());
-    push_words(&mut end, &[rec.end.ram_crc32, len32(rec.end.regions.len())]);
+    let count = if rec.end.open {
+        END_OPEN
+    } else {
+        len32(rec.end.regions.len())
+    };
+    push_words(&mut end, &[rec.end.ram_crc32, count]);
     for i in 0..2 {
         let (a, l) = rec.end.regions.get(i).copied().unwrap_or((0, 0));
         push_words(&mut end, &[a, l]);

@@ -269,10 +269,16 @@ It also checks a crash's fault, its cause, and the call that led to it.
     - QEMU's trace equals the replay from a late checkpoint.
     - The recorder's RAM is checked from the linker map
       (`scripts/ram-budget.py`).
-    - A trapped load costs 262 instructions (M1's 255 + 5% at most), and a
-      checkpoint 8.1 instructions per byte of RAM (target 10).
-- Next: a reset without a stop (a watchdog) replayed up to the last event;
-  the NUCLEO-F411RE check; FreeRTOS and a guide.
+    - A trapped load costs 261 instructions (M1's 255 + 5% at most), and a
+      checkpoint 8.0 instructions per byte of RAM (target 10).
+- Part 2: a reset without a stop (a watchdog) is recovered as well.
+  - Events carry the ring's lap, and after the restart the recorder finds
+    where they end.
+  - Format version 5 has an open end, and replay runs to the first
+    peripheral load not recorded, or to the reset.
+  - Watchdog runs on QEMU replay every recorded event up to the reset, and
+    QEMU's trace equals the replay.
+- Next: the NUCLEO-F411RE check; FreeRTOS; a guide.
 
 ## M10: mkdbg interoperability
 

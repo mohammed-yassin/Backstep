@@ -241,3 +241,74 @@ fn a_recording_made_with_the_fpu_enabled_is_refused() {
         Ok(_) => panic!("replayed"),
     }
 }
+
+/// A recording cut after `k` loads, with an open end (as a flight
+/// recording a reset ended, ADR 0016): the interrupts that came before
+/// load `k` kept.
+fn cut(rec: &Recording, k: usize) -> Recording {
+    let mut open = rec.clone();
+    open.events.truncate(k);
+    open.irqs.retain(|e| e.mmio_index as usize <= k);
+    open.end = backstep_replay::recording::EndState {
+        open: true,
+        cpu: backstep_replay::recording::CpuState::default(),
+        ram_crc32: 0,
+        regions: Vec::new(),
+    };
+    open.fp_end = backstep_replay::recording::FpState::default();
+    open
+}
+
+#[test]
+fn an_open_end_replays_the_same_path_up_to_the_first_load_not_recorded() {
+    let (elf, rec) = load("irq_ambiguous.bsr");
+    let mut full = Timeline::new(&elf, &rec, 100_000_000).unwrap();
+    let states = forward_states(&mut full);
+    for k in [1, rec.events.len() / 3, rec.events.len() - 1] {
+        let open = cut(&rec, k);
+        let bytes = backstep_replay::recording::write(&open);
+        assert_eq!(
+            parse(&bytes).unwrap(),
+            open,
+            "the cut recording round-trips"
+        );
+        let report =
+            backstep_replay::replay(&elf, &open, backstep_replay::Options::default()).unwrap();
+        assert_eq!(report.loads, k, "every recorded load replayed");
+        assert_eq!(report.interrupts, open.irqs.len());
+        // It ends right before the load that was not recorded: where the
+        // full replay makes its load k.
+        let Some(backstep_replay::OpenEnd::UnrecordedLoad { pc }) = report.open_end else {
+            panic!("cut at {k}: {:?}", report.open_end);
+        };
+        assert_eq!(
+            pc, rec.events[k].pc,
+            "cut at {k}: the next recorded load's instruction"
+        );
+        let mut t = Timeline::new(&elf, &open, 100_000_000).unwrap();
+        assert_eq!(t.end(), report.instructions);
+        let cut_states = forward_states(&mut t);
+        assert_eq!(
+            cut_states[..],
+            states[..cut_states.len()],
+            "cut at {k}: the same states as the full recording"
+        );
+    }
+    // A cut recording with an interrupt it never reaches is refused (the
+    // limit just past the end keeps the search for it short).
+    let mut bad = cut(&rec, rec.events.len() / 3);
+    bad.irqs.push(rec.irqs[bad.irqs.len()]);
+    let limit = backstep_replay::replay(
+        &elf,
+        &cut(&rec, rec.events.len() / 3),
+        backstep_replay::Options::default(),
+    )
+    .unwrap()
+    .instructions
+        + 10_000;
+    let opts = backstep_replay::Options {
+        max_instructions: limit,
+        trace: None,
+    };
+    assert!(backstep_replay::replay(&elf, &bad, opts).is_err());
+}

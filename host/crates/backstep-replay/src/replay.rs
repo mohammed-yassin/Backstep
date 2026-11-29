@@ -55,7 +55,37 @@ pub struct Report {
     /// Times replay went back to deliver an interrupt at a later match of
     /// its key, because an earlier match led to a divergence.
     pub retries: u32,
+    /// An open end (a flight recording a reset ended): no end state was
+    /// checked; the replay ended where the program needed a peripheral
+    /// load that was not recorded, asked for a reset, or ran
+    /// [`OPEN_TAIL`] instructions without a load.
+    pub open_end: Option<OpenEnd>,
 }
+
+/// Where an open-ended replay stopped (see [`Report::open_end`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenEnd {
+    /// The next instruction makes a peripheral load that was not recorded.
+    UnrecordedLoad {
+        /// Its address.
+        pc: u32,
+    },
+    /// The next instruction requests a system reset (SYSRESETREQ).
+    Reset {
+        /// Its address.
+        pc: u32,
+    },
+    /// [`OPEN_TAIL`] instructions after the last recorded event, without a
+    /// peripheral load.
+    Tail {
+        /// The address reached.
+        pc: u32,
+    },
+}
+
+/// Instructions an open-ended replay runs past its last recorded event
+/// without a peripheral load before it ends there.
+pub const OPEN_TAIL: u64 = 1_000_000;
 
 /// Why a replay failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -637,6 +667,9 @@ fn check_end(cpu: &Cpu, rec: &Recording, loads: usize, irqs: usize) -> Result<u3
             recorded: rec.events.len(),
         });
     }
+    if rec.end.open {
+        return Ok(0); // no end state to check
+    }
     compare_end(cpu, &rec.end.cpu)?;
     // The end capture's first floating-point instruction may preserve
     // floating-point state lazily (into RAM) and create a new context
@@ -743,6 +776,8 @@ pub(crate) struct Engine<'r> {
     pub(crate) target: Target,
     pub(crate) stop_pc: u32,
     exceptions: usize,
+    /// Where an open end is (once a replay found it).
+    open_end: std::cell::Cell<Option<(u64, OpenEnd)>>,
 }
 
 impl<'r> Engine<'r> {
@@ -761,6 +796,7 @@ impl<'r> Engine<'r> {
             target,
             stop_pc,
             exceptions,
+            open_end: std::cell::Cell::new(None),
         };
         let machine = Machine {
             cpu,
@@ -789,7 +825,36 @@ impl<'r> Engine<'r> {
 
     /// Whether `m` is at the end of the recording.
     pub(crate) fn at_end(&self, m: &Machine) -> bool {
-        m.cpu.r[15] == self.stop_pc
+        m.cpu.r[15] == self.stop_pc || self.open_end.get().is_some_and(|(n, _)| n == m.n)
+    }
+
+    /// Where the open end was found, if the recording has one.
+    pub(crate) fn open_end(&self) -> Option<OpenEnd> {
+        self.open_end.get().map(|(_, end)| end)
+    }
+
+    /// With an open end, once every recorded event is used: execute the
+    /// next instruction unless it ends the replay (a load that was not
+    /// recorded, a reset, or the tail's length reached), which is then the
+    /// end. `Ok(true)`: the end is at `m`.
+    fn open_step(&self, m: &mut Machine, tail_from: u64) -> Result<bool, ReplayError> {
+        let pc = m.cpu.r[15];
+        let mut t = m.clone();
+        let end = match self.execute(&mut t) {
+            Ok(()) if t.n - tail_from <= OPEN_TAIL => {
+                *m = t;
+                return Ok(false);
+            }
+            Ok(()) => OpenEnd::Tail { pc },
+            Err(ReplayError::ExtraLoad { .. }) => OpenEnd::UnrecordedLoad { pc },
+            Err(ReplayError::Stopped {
+                stop: Stop::SystemReset { .. },
+                ..
+            }) => OpenEnd::Reset { pc },
+            Err(e) => return Err(e),
+        };
+        self.open_end.set(Some((m.n, end)));
+        Ok(true)
     }
 
     /// Deliver the interrupts due at `m`'s position. Interrupts the plan
@@ -979,11 +1044,25 @@ impl<'r> Engine<'r> {
         max_instructions: u64,
         visit: &mut dyn FnMut(&Machine) -> Result<(), ReplayError>,
     ) -> Result<(), ReplayError> {
+        let mut tail_from = None;
         loop {
             visit(m)?;
             self.deliver(m, plan, true)?;
             if self.at_end(m) {
                 return Ok(());
+            }
+            if self.rec.end.open
+                && m.loads == self.rec.events.len()
+                && m.irqs == self.rec.irqs.len()
+            {
+                if m.n >= max_instructions {
+                    return Err(ReplayError::InstructionLimit(m.n));
+                }
+                let from = *tail_from.get_or_insert(m.n);
+                if self.open_step(m, from)? {
+                    return Ok(());
+                }
+                continue;
             }
             if plan.search_until.is_some_and(|until| m.n >= until) {
                 // The interrupt sought after going back is not found.
@@ -1120,6 +1199,7 @@ pub fn replay(elf: &Elf, rec: &Recording, mut opts: Options<'_>) -> Result<Repor
         interrupts: end.irqs,
         ram_crc32: verified.ram_crc32,
         retries: verified.retries,
+        open_end: engine.open_end(),
     })
 }
 

@@ -48,8 +48,14 @@ struct bs_mmio_event {
     uint32_t value;    /* zero-extended raw bus value */
     uint32_t pc;       /* address of the load instruction */
     uint8_t size;      /* 1, 2 or 4 bytes */
-    uint8_t reserved[3];
+    uint8_t reserved[3]; /* the lap in ring mode (BS_MMIO_LAP), else 0 */
 };
+
+/* In ring mode, event n carries BS_MMIO_LAP(n, log2 of the ring size) in
+ * reserved[0..2] (little-endian, 24 bits), stored with the size in one
+ * word after the rest: the flight recorder finds where the events end
+ * after a reset from it. Recordings store 0 there. */
+#define BS_MMIO_LAP(n, shift) (((n) >> (shift)) & 0xFFFFFFu)
 
 struct bs_mmio_trap_stats {
     uint32_t loads;        /* loads captured (also those not stored: full log) */

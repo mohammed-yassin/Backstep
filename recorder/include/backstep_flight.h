@@ -29,8 +29,11 @@
  *
  * The rings, the store and the recorder's state are in the .noinit_backstep
  * section (BS_NOINIT), which the startup code does not clear: a recording
- * that bs_flight_stop() finished survives a reset (not a power cycle), and
- * CRCs check it before it is written.
+ * survives a reset (not a power cycle). One that bs_flight_stop() finished
+ * has its end state; one a reset interrupted (a watchdog, the reset pin)
+ * ends at its last complete event, found after the restart, and has an
+ * open end (format version 5: replay checks no end state). CRCs check
+ * both before they are written.
  *
  * Rules, beyond those of backstep_record.h: call bs_flight_checkpoint()
  * from thread mode (from an interrupt handler it does nothing), on a stack
@@ -114,7 +117,10 @@ void bs_flight_checkpoint(void);
  * Replay stops at this point and checks the state. */
 void bs_flight_stop(void);
 
-/* 1 if a finished recording is in memory, intact, from this firmware. */
+/* 1 if a recording is in memory, intact, from this firmware: one that
+ * bs_flight_stop() finished, or one a reset interrupted, which this call
+ * finishes (with an open end). Call it after a restart, before
+ * bs_flight_start(). */
 int bs_flight_saved(void);
 
 /* Emit the recording (as bs_record_write()). Returns its size in bytes,

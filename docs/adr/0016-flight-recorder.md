@@ -1,6 +1,6 @@
 # ADR 0016: The flight recorder
 
-**Status:** Accepted (M9, part 1)
+**Status:** Accepted (M9, parts 1 and 2)
 
 ## Context
 
@@ -105,6 +105,38 @@ interrupt handler do nothing, on the chip too.
   firmware), and `bs_flight_write()` checks the rest before it writes
   anything. A damaged recording is refused, not written.
 
+**A reset without a stop (part 2).** A watchdog, the reset pin or a reset
+from software ends the recording without `bs_flight_stop()`: no end state
+is captured. The loads and interrupts recorded up to the reset are in the
+rings, but the counters that say how many are in `.backstep`, which
+start-up clears. So each event carries its *lap*, the ring's turn it was
+written in:
+- `n >> log2(ring size)`, in the spare bytes of a load event (24 bits,
+  stored with the size in one word, after the rest of the event) and in
+  bits 23-16 of an interrupt event's exception number (written last);
+- `bs_flight_start()` fills the rings with ones, which match no lap.
+- After a restart, `bs_flight_saved()` finds the recording still marked
+  running. It checks the static part of the state (its own CRC from the
+  start) and the segment table.
+- It then walks each ring from the oldest segment's first event while the
+  laps are right. A slot that still holds the previous turn's event, or
+  the fill, ends the walk, and so does an event that a reset cut short.
+- The segment table's first and count are one word, so a reset in the
+  middle of an eviction leaves it whole.
+- Packing a snapshot overwrites only store words whose segment was
+  already dropped.
+- The recording is then sealed as after a stop, but with an open end, and
+  written as format version 5 (ADR 0008).
+
+Replay of an open end checks no end state. It runs until it has used every
+recorded load and interrupt and the program either needs a peripheral load
+that was not recorded, asks for a system reset (the emulator now stops
+there with `Stop::SystemReset`), or runs a million instructions without a
+load. That position is the end of the timeline, for `backstep gdb`, `why`
+and `timeline` too. The lap tags cost no time: the trap now finds its ring
+and counters from one address, and a trapped load costs 261 instructions
+(262 in part 1).
+
 **RAM budget.**
 - `scripts/ram-budget.py` reads the sizes of `.backstep` and
   `.noinit_backstep` from the linker map. It lists the largest objects in
@@ -134,9 +166,11 @@ without setting a number to stay under. M9 sets two targets:
 | Runs of the M4 workload under the flight recorder, 20 seeds, soft- and hard-float | 40 of 40 replay exactly; every history wrapped (segments evicted) |
 | Crash runs, the stop in the fault handler | 5 of 5 replay to the crash |
 | Resets after the stop: written after the restart | 5 of 5 replay exactly |
+| Watchdog runs: a timer handler resets the core mid-run, no stop (part 2) | 5 of 5, and 1 of 1 before the rings first wrap, recovered as open ends; each replays every recorded event, up to the reset the program requested |
 | Damaged events, damaged store after the reset; an overflowed segment | all refused, nothing written |
-| QEMU's trace vs the replay, state for state, from a late checkpoint (3 runs: soft float, hard float, crash) | identical, 364 k to 615 k states each, checkpoints and interrupts included |
-| A trapped load (mmio_trap_test) | 262 instructions, plain log and ring (target 267) |
+| QEMU's trace vs the replay, state for state, from a late checkpoint (4 runs: soft float, hard float, crash, watchdog) | identical, 0.36 to 0.75 million states each, checkpoints and interrupts included |
+| Open ends cut from a QEMU recording at 3 points (`tests/timeline.rs`) | each replays the full recording's states up to the first load not recorded |
+| A trapped load (mmio_trap_test) | 261 instructions, plain log and ring (target 267) |
 | A checkpoint, 8.6 KB of RAM (packed into 748 bytes) | 8.1 instructions per byte (target 10): about 70 k instructions with interrupts masked |
 | Recorder RAM, from the linker map | 41,148 bytes, budget 45,056 |
 
@@ -149,9 +183,12 @@ without setting a number to stay under. M9 sets two targets:
 - The history is between one and sixteen segments long: the newest
   segment must fit in the rings on its own. A segment that does not fit
   is lost, and it is counted.
-- A reset without `bs_flight_stop()` (a watchdog, the reset pin) leaves a
-  history with no end state. Part 2 recovers it, replaying up to the last
-  recorded event.
+- A reset without `bs_flight_stop()` gives a recording with no end state:
+  replay shows how execution got to the reset, but no final RAM checksum
+  confirms it. Stopping from a handler where one runs before the reset (a
+  window watchdog's early warning, a fault) gives the full check.
+- Instructions after the last recorded event that make no peripheral load
+  (a hang in a loop on RAM) replay up to a million instructions.
 - DMA buffers are refused for now (the snapshot would read them while
   they trap).
 - The program must not read the recorder's state while recording: in

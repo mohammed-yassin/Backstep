@@ -23,5 +23,5 @@ pub mod text;
 pub mod timeline;
 
 pub use recording::{parse, FormatError, Recording};
-pub use replay::{replay, Options, ReplayError, Report};
+pub use replay::{replay, OpenEnd, Options, ReplayError, Report, OPEN_TAIL};
 pub use timeline::{Stop, Timeline, Watchpoint};

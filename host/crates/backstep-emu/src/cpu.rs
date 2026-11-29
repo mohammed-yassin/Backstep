@@ -95,6 +95,12 @@ pub enum Stop {
         /// Address of the faulting instruction.
         pc: u32,
     },
+    /// A write of AIRCR.SYSRESETREQ: the program asked for a system reset
+    /// (the write does not complete).
+    SystemReset {
+        /// Address of the instruction.
+        pc: u32,
+    },
     /// A situation this version does not emulate (named in `what`), such
     /// as a fault during exception stacking. Replay stops instead of
     /// guessing.

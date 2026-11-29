@@ -81,6 +81,7 @@ fn sample() -> Recording {
         fp_end: FpState::default(),
         dma: vec![(0x2000_0800, 256), (0x2000_0040, 32)],
         end: EndState {
+            open: false,
             cpu,
             ram_crc32: 0x1234_5678,
             regions: vec![(0x2000_0000, 64), (0x2000_0FF0, 16)],
@@ -127,8 +128,8 @@ fn unusable_recordings_say_why() {
     rec.dropped = 3;
     assert_eq!(parse(&write(&rec)), Err(FormatError::Dropped(3)));
     let mut bytes = write(&sample());
-    bytes[4] = 5; // version
-    assert_eq!(parse(&bytes), Err(FormatError::UnsupportedVersion(5)));
+    bytes[4] = 6; // version
+    assert_eq!(parse(&bytes), Err(FormatError::UnsupportedVersion(6)));
     assert_eq!(parse(b"ELF\x7f....."), Err(FormatError::BadMagic));
     // A snapshot whose region CRC does not match (written consistently
     // otherwise) is caught by the snapshot's own checksum.
@@ -167,6 +168,55 @@ fn unusable_recordings_say_why() {
     ] {
         assert_ne!(e.to_string(), "");
     }
+}
+
+/// A flight recording a reset ended (ADR 0016): no end state.
+fn open_ended() -> Recording {
+    let mut rec = sample();
+    rec.end = EndState {
+        open: true,
+        cpu: CpuState::default(),
+        ram_crc32: 0,
+        regions: Vec::new(),
+    };
+    rec.fp_end = FpState::default();
+    rec
+}
+
+#[test]
+fn open_ended_recordings_are_version_5_and_round_trip() {
+    let rec = open_ended();
+    let bytes = write(&rec);
+    assert_eq!(bytes[4], 5, "written as version 5");
+    assert_eq!(parse(&bytes), Ok(rec));
+    assert_eq!(write(&sample())[4], 4, "a closed end stays version 4");
+    for pos in 0..bytes.len() {
+        let mut bad = bytes.clone();
+        bad[pos] ^= 0x10;
+        assert!(parse(&bad).is_err(), "flip at byte {pos} accepted");
+    }
+}
+
+#[test]
+fn an_open_end_needs_version_5_and_no_end_state() {
+    let malformed = |bytes: &[u8]| matches!(parse(bytes), Err(FormatError::Malformed(_)));
+    // Version 5 with a closed end, and version 4 with an open one, each
+    // signed correctly.
+    let closed = chunks(&write(&sample()));
+    assert!(
+        malformed(&signed(5, &closed)),
+        "version 5 needs an open end"
+    );
+    let open = chunks(&write(&open_ended()));
+    assert!(malformed(&signed(4, &open)), "an open end needs version 5");
+    // An open end that still carries an end state.
+    let mut parts = open;
+    let end = parts.last_mut().unwrap();
+    end.1[0] = 1; // r0
+    assert!(
+        malformed(&signed(5, &parts)),
+        "an open end has no registers"
+    );
 }
 
 /// The chunks of a well-formed file: (type, payload).

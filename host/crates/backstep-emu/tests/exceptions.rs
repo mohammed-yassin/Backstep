@@ -215,14 +215,12 @@ fn unsupported_cases_stop_instead_of_guessing() {
         cpu.step(&mut NoBus),
         Err(Stop::Unsupported { .. })
     ));
-    // SYSRESETREQ.
+    // SYSRESETREQ: a stop of its own (a flight recording may end there).
     let mut cpu = cpu_with(&[0x6001]); // str r1, [r0]
     cpu.r[0] = 0xE000_ED0C;
     cpu.r[1] = 0x05FA_0004;
-    assert!(matches!(
-        cpu.step(&mut NoBus),
-        Err(Stop::Unsupported { .. })
-    ));
+    let pc = cpu.r[15];
+    assert_eq!(cpu.step(&mut NoBus), Err(Stop::SystemReset { pc }));
 }
 
 #[test]

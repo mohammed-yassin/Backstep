@@ -869,7 +869,7 @@ impl Cpu {
             0xE000_ED0C => {
                 if v >> 16 == 0x05FA {
                     if v & 4 != 0 {
-                        return Err(unsupported(pc, "SYSRESETREQ (system reset)"));
+                        return Err(Stop::SystemReset { pc });
                     }
                     self.scs.prigroup = (v >> 8) & 7;
                 }

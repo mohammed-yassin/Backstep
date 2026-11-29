@@ -27,6 +27,9 @@
  * after the stop and writes the recording after the restart, from memory
  * that survived it; "x=<seed>" and "z=<seed>" do the same but first damage
  * the saved events or the store, which must make the write refuse.
+ * "w=<seed>" never stops: the timer 1 handler resets the core in the
+ * middle of the run, as a watchdog would; the recording written after the
+ * restart has an open end (ADR 0016).
  *
  * Built with BS_TEST_FPU (replay_irq_test_fp.elf, hard float, M7), the
  * FPU is enabled before recording, the main code does floating-point work
@@ -164,6 +167,9 @@ static float float_work(uint32_t seed, unsigned n)
 void systick_isr(void);
 void timer0_isr(void);
 void timer1_isr(void);
+#ifdef BS_TEST_FLIGHT
+static void reset_core(void) __attribute__((noreturn));
+#endif
 void systick_stub(void);
 void timer0_stub(void);
 void timer1_stub(void);
@@ -215,6 +221,11 @@ void timer1_isr(void)
     if (g_crash != 0u && g_interrupts > g_target * 3u / 8u) {
         g_callback = (void (*)(void))0x00001000u; /* not code: the main code faults */
     }
+#ifdef BS_TEST_FLIGHT
+    if (g_reset_mode == 'w' && g_interrupts > g_target) {
+        reset_core(); /* a watchdog: no bs_flight_stop() */
+    }
+#endif
 }
 
 BS_IRQ_STUB(systick_stub, systick_isr)
@@ -450,7 +461,7 @@ int main(void)
     test_uart_init();
 #ifdef BS_TEST_FLIGHT
     if (semihost_get_cmdline(cmdline, sizeof cmdline) == 0 && cmdline[1] == '=' &&
-        (cmdline[0] == 'r' || cmdline[0] == 'x' || cmdline[0] == 'z')) {
+        (cmdline[0] == 'r' || cmdline[0] == 'x' || cmdline[0] == 'z' || cmdline[0] == 'w')) {
         g_reset_mode = (uint32_t)cmdline[0];
         if (bs_flight_saved()) {
             /* After the reset: the recording from before it. */
@@ -465,7 +476,7 @@ int main(void)
                     g_store[i] ^= 0x00010000u;
                 }
             }
-            write_recording(g_reset_mode == 'r');
+            write_recording(g_reset_mode == 'r' || g_reset_mode == 'w');
             bs_flight_discard();
             test_check(!bs_flight_saved(), "discarded");
             test_finish();
@@ -533,7 +544,7 @@ int main(void)
         test_finish();
     }
     /* ---- recorded, the last stretch kept ---- */
-    while (g_interrupts < g_target) {
+    while (g_interrupts < g_target || g_reset_mode == 'w') {
         round_of_work(round++);
         if ((round & 3u) == 0u) {
             checkpoint();
