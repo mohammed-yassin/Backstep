@@ -80,6 +80,14 @@ run_firmware() {
     step "Recorder: no floating-point instructions in the capture code of a hard-float image"
     python3 scripts/check-recorder-no-fpu.py firmware/build/qemu-mps2-an386/replay_irq_test_fp.elf
     python3 scripts/check-recorder-no-fpu.py firmware/build/nucleo-f411re/record_irq_hw_fp.elf
+    step "Flight recorder: 40 runs keep the last stretch in rings and replay exactly; crashes; a reset survived; damage refused; 3 traces equal QEMU's from a late checkpoint; RAM budget from the map; overhead targets"
+    make -C firmware build/qemu-mps2-an386/replay_irq_test_flight.elf build/qemu-mps2-an386/replay_irq_test_flight_fp.elf \
+        build/qemu-mps2-an386/mmio_trap_test.elf
+    python3 scripts/replay-flight-test.py --backstep host/target/release/backstep \
+        --elf firmware/build/qemu-mps2-an386/replay_irq_test_flight.elf \
+        --fp-elf firmware/build/qemu-mps2-an386/replay_irq_test_flight_fp.elf \
+        --trap-elf firmware/build/qemu-mps2-an386/mmio_trap_test.elf --traces 3
+    python3 scripts/check-recorder-no-fpu.py firmware/build/qemu-mps2-an386/replay_irq_test_flight_fp.elf
     step "FPU probe: 1,600 edge cases and 10 implementation-defined behaviours, QEMU and the emulator equal the expected file the board is checked against"
     make -C firmware fp-probe-test
     step "DMA: a buffer written behind the CPU's back (through QEMU's GDB stub), 10 of 10 runs replay exactly; changed DMA loads and a missing DMAR chunk detected"

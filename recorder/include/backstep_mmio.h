@@ -75,6 +75,18 @@ int bs_mmio_trap_enable_region(struct bs_mmio_event *log, uint32_t capacity,
                                uint32_t base, uint32_t size_log2);
 
 /*
+ * Ring mode (M9, the flight recorder): load n goes to ring[n % capacity],
+ * capacity a power of two. room loads may be stored; when room runs out,
+ * full(loads) is called (from the capture handler, interrupts masked) and
+ * returns the new room, 0 to drop loads (counted in stats.dropped). It
+ * runs in the capture handler, which no interrupt preempts. The caller
+ * keeps track of which part of the ring is still in use.
+ */
+int bs_mmio_trap_enable_ring(struct bs_mmio_event *ring, uint32_t capacity, uint32_t room,
+                             uint32_t (*full)(uint32_t loads));
+void bs_mmio_trap_set_room(uint32_t room);
+
+/*
  * DMA buffers (M7): RAM that a DMA controller writes behind the CPU's
  * back. While capture is on, every CPU access to one is trapped like a
  * peripheral access, and loads are logged, so replay reads what the CPU

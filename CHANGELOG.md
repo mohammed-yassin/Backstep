@@ -98,6 +98,22 @@ its format version, and the tools say when they cannot read it).
   example `rtos_race.c` ([guide](docs/FREERTOS.md)).
 - The NUCLEO-F411RE FreeRTOS check: `record_rtos_hw.bin` and
   `scripts/hil/m8_nucleo_f411re.py`, 20 runs recorded from a task.
+- The flight recorder (`backstep_flight.h`, experimental): record all the
+  time in fixed RAM, keep the last stretch.
+  - `bs_flight_checkpoint()` takes a packed snapshot into a ring; loads and
+    interrupts go into rings of their own; the oldest segment is dropped
+    when there is no room.
+  - `bs_flight_stop()` ends the recording (in a fault handler too), and
+    `bs_flight_write()` emits an ordinary recording.
+  - The rings live in the new `.noinit_backstep` section (`BS_NOINIT`),
+    so a stopped recording survives a reset. It is checked by CRCs, and
+    written after the restart (`bs_flight_saved()`).
+  - [ADR 0016](docs/adr/0016-flight-recorder.md).
+- `scripts/ram-budget.py`: the recorder's RAM from the linker map, against
+  a budget.
+- Capture in ring mode: `bs_mmio_trap_enable_ring()` and
+  `bs_irq_record_start_ring()`, with a callback when the ring is full;
+  `bs_irq_record_dropped()`, `bs_record_dma_count()`.
 
 ### Fixed
 
@@ -110,6 +126,11 @@ its format version, and the tools say when they cannot read it).
 
 - `bs_record_end()` restores the caller's PRIMASK on return (it left
   interrupts masked).
+- A trapped peripheral load costs 262 instructions instead of 255 (the
+  ring mode shares the fast path).
+- The QEMU linker script has a `.noinit_backstep` (NOLOAD) section
+  after `.backstep`, which start-up does not clear. A project that uses
+  the flight recorder needs one too (ADR 0016).
 
 - Recording format version 4: a `DMAR` chunk lists the DMA buffers, whose
   bytes count as zeros in the end RAM checksum. Version 3 is still read.

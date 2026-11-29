@@ -21,7 +21,7 @@ Status legend: **Done** (merged, automated criteria met) ·
 | M6 | "Who wrote this?" queries | Done |
 | M7 | Real-world STM32 firmware (FPU, DMA, HAL) | Done |
 | M8 | FreeRTOS | Done |
-| M9 | Field flight recorder | Planned |
+| M9 | Field flight recorder | In progress |
 | M10 | mkdbg interoperability | Planned |
 | M11 | MCP server for AI agents | Planned |
 | M12 | v1.0 hardening and launch | Planned |
@@ -250,11 +250,29 @@ It also checks a crash's fault, its cause, and the call that led to it.
 
 ## M9: Field flight recorder
 
+**Status: in progress.**
+
 **Acceptance criteria**
 - Continuous recording in a ring buffer with periodic snapshots and
   compression, within a RAM budget checked from the linker map.
 - A recording survives a reset and replays correctly.
 - Overhead within the targets set in M1.
+
+**Progress**
+- Part 1 ([ADR 0016](adr/0016-flight-recorder.md)): `backstep_flight.h`.
+  - Checkpoints take packed snapshots into a ring, and the loads and
+    interrupts go into rings of their own. The oldest segment is dropped
+    when there is no room, and the recording written is an ordinary one.
+  - On QEMU (`scripts/replay-flight-test.py`):
+    - 40 of 40 runs replay exactly, as do crashes and recordings written
+      after a reset (SYSRESETREQ). Damaged recordings are refused.
+    - QEMU's trace equals the replay from a late checkpoint.
+    - The recorder's RAM is checked from the linker map
+      (`scripts/ram-budget.py`).
+    - A trapped load costs 262 instructions (M1's 255 + 5% at most), and a
+      checkpoint 8.1 instructions per byte of RAM (target 10).
+- Next: a reset without a stop (a watchdog) replayed up to the last event;
+  the NUCLEO-F411RE check; FreeRTOS and a guide.
 
 ## M10: mkdbg interoperability
 

@@ -13,8 +13,17 @@ at -O0, -O2 and -Os and computes the deepest stack of each:
                      <= BS_TRAP_STACK_BYTES
   interrupt stub     deepest path from bs_irq_record
                      <= BS_IRQ_STUB_SCRATCH_BYTES
-  snapshot           8 bytes pushed + deepest path from record_save
+  snapshot           8 bytes pushed + deepest path from each save callback
+                     (record_save, record_finish, flight_save, flight_finish)
                      <= BS_SNAPSHOT_SAVE_BYTES
+  flight checkpoint  deepest path from bs_flight_checkpoint_c, with
+                     bs_snapshot_take() as the BS_SNAPSHOT_SAVE_BYTES it
+                     zeroes, <= BS_FLIGHT_SCRATCH_BYTES (what the
+                     checkpoint's wrapper zeroes; ADR 0016)
+
+Calls through a function pointer are not in GCC's call graph: those the
+capture code makes (the flight recorder's ring-full callbacks) are added
+by hand (INDIRECT).
 
 Paths into stop_core() are left out: it ends the program (a genuine fault)
 and never returns to it. Dynamic stack, recursion or a callee without
@@ -36,11 +45,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SOURCES = ["recorder/src/" + f for f in
-           ("mpu_trap.c", "thumb_ldst.c", "irq_record.c", "record.c", "snapshot.c", "backstep.c")]
+           ("mpu_trap.c", "thumb_ldst.c", "irq_record.c", "record.c", "snapshot.c", "backstep.c",
+            "flight.c", "bs_pack.c", "record_dma.c", "snapshot_resume.c")]
 # memcpy/memset as the test firmware has them; a product's C library has
 # its own, whose stack use adds to the snapshot's.
 SOURCES.append("firmware/common/libc_min.c")
 NO_RETURN = {"stop_core"}
+# function -> what it calls through a pointer (GCC's "__indirect_call")
+INDIRECT = {"ring_full": {"mmio_full"}, "bs_irq_record": {"irq_full"}, "put": {"store_room"}}
 TRAP_STUB_BYTES = 40  # push {r4-r11, lr} and the alignment word
 
 
@@ -65,6 +77,10 @@ def call_graph(cc: str, opt: str, work: Path) -> tuple[dict[str, tuple[int, str]
                 sizes[title.split(":")[-1]] = (int(m.group(1)), m.group(2))
         for a, b in re.findall(r'edge: \{ sourcename: "([^"]+)" targetname: "([^"]+)"', text):
             edges.setdefault(a.split(":")[-1], set()).add(b.split(":")[-1])
+    for a, targets in INDIRECT.items():
+        if "__indirect_call" in edges.get(a, ()):
+            edges[a].discard("__indirect_call")
+            edges[a].update(targets)
     return sizes, edges
 
 
@@ -95,8 +111,10 @@ def main() -> int:
          macro("backstep_mmio.h", "BS_TRAP_STACK_BYTES"), "BS_TRAP_STACK_BYTES"),
         ("interrupt stub", ["bs_irq_record"], 0,
          macro("backstep_irq.h", "BS_IRQ_STUB_SCRATCH_BYTES"), "BS_IRQ_STUB_SCRATCH_BYTES"),
-        ("snapshot save", ["record_save"], 8,
+        ("snapshot save", ["record_save", "record_finish", "flight_save", "flight_finish"], 8,
          macro("backstep_snapshot.h", "BS_SNAPSHOT_SAVE_BYTES"), "BS_SNAPSHOT_SAVE_BYTES"),
+        ("flight checkpoint", ["bs_flight_checkpoint_c"], 0,
+         macro("backstep_flight.h", "BS_FLIGHT_SCRATCH_BYTES"), "BS_FLIGHT_SCRATCH_BYTES"),
     ]
     failures = 0
     # The stubs' assembly must zero exactly what the macros (and replay) say.
@@ -116,6 +134,9 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         for opt in ("O0", "O2", "Os"):
             sizes, edges = call_graph(args.cc, opt, Path(tmp))
+            # Naked: no stack information. What it uses below its caller's
+            # SP is what it zeroes (its save callback is checked above).
+            sizes["bs_snapshot_take"] = (macro("backstep_snapshot.h", "BS_SNAPSHOT_SAVE_BYTES"), "static")
             for name, roots, extra, limit, macro_name in checks:
                 try:
                     depth, path = max(deepest(r, sizes, edges) for r in roots)

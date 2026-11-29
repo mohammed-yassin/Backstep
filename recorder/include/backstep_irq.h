@@ -67,6 +67,21 @@ void bs_irq_record_start(struct bs_irq_event *log, uint32_t capacity,
                          const void *stack_top);
 uint32_t bs_irq_record_count(void);
 
+/* Events counted but not stored (no room). */
+uint32_t bs_irq_record_dropped(void);
+
+/*
+ * Ring mode (M9, the flight recorder): event n goes to
+ * ring[n % capacity], capacity a power of two; room events may be stored,
+ * then full(count) returns the new room (0 drops events). Events from
+ * floor on may be looked back at (the stub-entry chains); set_room() sets
+ * both, as the caller frees the oldest part of the ring.
+ */
+int bs_irq_record_start_ring(struct bs_irq_event *ring, uint32_t capacity, uint32_t room,
+                             uint32_t (*full)(uint32_t count),
+                             const volatile uint32_t *mmio_counter, const void *stack_top);
+void bs_irq_record_set_room(uint32_t room, uint32_t floor);
+
 /* Stop recording (later interrupts are neither logged nor counted). */
 void bs_irq_record_stop(void);
 

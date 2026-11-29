@@ -15,8 +15,9 @@ CFLAGS  := -std=c99 -O2 -g -Wall -Wextra -Werror -Wshadow -Wpedantic \
 SANITIZE ?= -fsanitize=address,undefined -fno-omit-frame-pointer
 
 .PHONY: test clean
-test: $(BUILD)/test_recorder $(BUILD)/test_thumb_ldst $(BUILD)/test_irq_record
+test: $(BUILD)/test_recorder $(BUILD)/test_thumb_ldst $(BUILD)/test_irq_record $(BUILD)/test_pack
 	./$(BUILD)/test_recorder
+	./$(BUILD)/test_pack
 	./$(BUILD)/test_thumb_ldst
 	./$(BUILD)/test_irq_record
 
@@ -27,6 +28,10 @@ $(BUILD)/test_recorder: tests/test_recorder.c src/backstep.c include/backstep.h
 $(BUILD)/test_irq_record: tests/test_irq_record.c src/irq_record.c include/backstep_irq.h
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(SANITIZE) -o $@ tests/test_irq_record.c src/irq_record.c
+
+$(BUILD)/test_pack: tests/test_pack.c src/bs_pack.c src/bs_pack.h src/backstep.c
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(SANITIZE) -o $@ tests/test_pack.c src/bs_pack.c src/backstep.c
 
 $(BUILD)/ldst_vectors.h: tests/gen_ldst_vectors.py
 	@mkdir -p $(@D)

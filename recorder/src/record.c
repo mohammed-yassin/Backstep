@@ -31,25 +31,25 @@ static struct {
 } g_rec BS_STATE;
 
 /* Registered DMA buffers (bs_record_dma_buffer). */
-static struct bs_dma_region g_dma[BS_DMA_REGIONS_MAX] BS_STATE;
-static uint32_t g_dma_count BS_STATE;
+extern struct bs_dma_region bs_dma_table[BS_DMA_REGIONS_MAX]; /* record_dma.c */
+extern uint32_t bs_dma_table_count;
 
 int bs_record_dma_buffer(const void *buffer, uint32_t size)
 {
     uint32_t base = (uint32_t)(uintptr_t)buffer;
-    if (g_dma_count >= BS_DMA_REGIONS_MAX || size < 32u || (size & (size - 1u)) != 0u ||
+    if (bs_dma_table_count >= BS_DMA_REGIONS_MAX || size < 32u || (size & (size - 1u)) != 0u ||
         (base & (size - 1u)) != 0u) {
         return -1;
     }
-    g_dma[g_dma_count].base = base;
-    g_dma[g_dma_count].size = size;
-    g_dma_count++;
+    bs_dma_table[bs_dma_table_count].base = base;
+    bs_dma_table[bs_dma_table_count].size = size;
+    bs_dma_table_count++;
     return 0;
 }
 
 void bs_record_dma_clear(void)
 {
-    g_dma_count = 0u;
+    bs_dma_table_count = 0u;
 }
 
 /* CRC-32 of [address, address + length) with the DMA buffers' bytes, and
@@ -140,10 +140,10 @@ static void record_save(const struct bs_cpu_state *cpu)
         g_rec.ok = 0u; /* nothing may be captured before the snapshot */
     }
     /* The DMA buffers trap from here on (the copy above read them). */
-    for (i = 0; i < g_dma_count; ++i) {
-        g_rec.dma[i] = g_dma[i];
+    for (i = 0; i < bs_dma_table_count; ++i) {
+        g_rec.dma[i] = bs_dma_table[i];
     }
-    g_rec.dma_count = g_dma_count;
+    g_rec.dma_count = bs_dma_table_count;
     if (bs_mmio_trap_dma(g_rec.dma, g_rec.dma_count) != 0) {
         g_rec.ok = 0u;
     }
@@ -324,4 +324,10 @@ uint32_t bs_record_write(void (*put)(const void *data, uint32_t len, void *ctx),
         emit(&w, &crc, sizeof crc);
     }
     return w.bytes;
+}
+/* The table is in record_dma.c, so the flight recorder can ask without
+ * keeping this file's state. */
+uint32_t bs_record_dma_count(void)
+{
+    return bs_dma_table_count;
 }

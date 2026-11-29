@@ -43,7 +43,12 @@ enum { F_R0, F_R1, F_R2, F_R3, F_R12, F_LR, F_PC, F_XPSR };
 
 /* Set by bs_mmio_trap_enable_region(); in .backstep (see BS_STATE). */
 static struct bs_mmio_event *s_log BS_STATE;
-static uint32_t s_capacity BS_STATE;
+/* Event n goes to s_log[n & s_mask] while s_room is not zero: a plain log
+ * has s_mask all ones and s_room its capacity; a ring (M9) its capacity
+ * minus one, and s_full() is asked for more room when s_room runs out. */
+static uint32_t s_mask BS_STATE;
+static uint32_t s_room BS_STATE;
+static uint32_t (*s_full)(uint32_t loads) BS_STATE;
 static uint32_t s_region_base BS_STATE;
 static uint32_t s_region_size BS_STATE;
 static volatile struct bs_mmio_trap_stats s_stats BS_STATE;
@@ -104,17 +109,29 @@ static int in_trap_region(uint32_t addr)
     return 0;
 }
 
+/* A full ring: the flight recorder frees the oldest part, if it can. */
+static __attribute__((noinline)) uint32_t ring_full(uint32_t n)
+{
+    return s_full != 0 ? s_full(n) : 0u;
+}
+
 static inline void log_load(uint32_t addr, uint32_t value, uint32_t pc, uint32_t size)
 {
     uint32_t n = s_stats.loads;
-    if (n < s_capacity) {
-        s_log[n].address = addr;
-        s_log[n].value = value;
-        s_log[n].pc = pc;
-        s_log[n].size = (uint8_t)size;
-        s_log[n].reserved[0] = 0u; /* recordings store the whole word */
-        s_log[n].reserved[1] = 0u;
-        s_log[n].reserved[2] = 0u;
+    uint32_t room = s_room;
+    if (room == 0u) {
+        room = ring_full(n);
+    }
+    if (room != 0u) {
+        struct bs_mmio_event *e = &s_log[n & s_mask];
+        e->address = addr;
+        e->value = value;
+        e->pc = pc;
+        e->size = (uint8_t)size;
+        e->reserved[0] = 0u; /* recordings store the whole word */
+        e->reserved[1] = 0u;
+        e->reserved[2] = 0u;
+        s_room = room - 1u;
     } else {
         s_stats.dropped++;
     }
@@ -369,7 +386,9 @@ int bs_mmio_trap_enable_region(struct bs_mmio_event *log, uint32_t capacity,
         return -1; /* MPU regions must be aligned to their size */
     }
     s_log = log;
-    s_capacity = capacity;
+    s_mask = 0xFFFFFFFFu;
+    s_room = log != 0 ? capacity : 0u;
+    s_full = 0;
     s_dma_count = 0u;
     s_region_base = base;
     s_region_size = size;
@@ -396,6 +415,23 @@ int bs_mmio_trap_enable_region(struct bs_mmio_event *log, uint32_t capacity,
 int bs_mmio_trap_enable(struct bs_mmio_event *log, uint32_t capacity)
 {
     return bs_mmio_trap_enable_region(log, capacity, BS_MMIO_REGION_BASE, 29u);
+}
+
+int bs_mmio_trap_enable_ring(struct bs_mmio_event *ring, uint32_t capacity, uint32_t room,
+                             uint32_t (*full)(uint32_t loads))
+{
+    if (capacity == 0u || (capacity & (capacity - 1u)) != 0u || room > capacity ||
+        bs_mmio_trap_enable(ring, room) != 0) {
+        return -1;
+    }
+    s_mask = capacity - 1u;
+    s_full = full;
+    return 0;
+}
+
+void bs_mmio_trap_set_room(uint32_t room)
+{
+    s_room = room;
 }
 
 static int valid_region(uint32_t base, uint32_t size)

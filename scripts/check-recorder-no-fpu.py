@@ -11,7 +11,8 @@ check proves it on the built image: every function defined in
 recorder/src (found with nm -l from the debug information) is
 disassembled, and any floating-point instruction fails the check, except
 in bs_snapshot_take, which reads and reloads the FP registers on purpose
-(outside any exception).
+(outside any exception), and bs_flight_checkpoint, whose one FP instruction
+creates the floating-point context the snapshot would (ADR 0016).
 
 Usage: check-recorder-no-fpu.py <firmware.elf>...
 
@@ -24,7 +25,7 @@ import re
 import subprocess
 import sys
 
-ALLOWED = {"bs_snapshot_take"}
+ALLOWED = {"bs_snapshot_take", "bs_flight_checkpoint"}
 FP_INSN = re.compile(r"\tv[a-z]+")
 
 
@@ -71,7 +72,7 @@ def main() -> int:
             failures += 1
         else:
             print(f"PASS {elf}: {len(ours)} recorder functions, no floating-point instructions "
-                  "outside bs_snapshot_take")
+                  f"outside {' and '.join(sorted(ALLOWED))}")
     return 1 if failures else 0
 
 
