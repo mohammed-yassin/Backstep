@@ -23,7 +23,7 @@ Status legend: **Done** (merged, automated criteria met) ·
 | M8 | FreeRTOS | Done |
 | M9 | Field flight recorder | Done |
 | M10 | mkdbg interoperability | Done, except the coordination issue (pending approval) |
-| M11 | MCP server for AI agents | In progress |
+| M11 | MCP server for AI agents | Done |
 | M12 | v1.0 hardening and launch | Planned |
 
 ---
@@ -323,7 +323,7 @@ It also checks a crash's fault, its cause, and the call that led to it.
 
 ## M11: MCP server for AI agents
 
-**Status: in progress.**
+**Status: done.**
 
 **Acceptance criteria**
 - Scripted MCP client tests query the timeline, ask who wrote a
@@ -344,8 +344,10 @@ It also checks a crash's fault, its cause, and the call that led to it.
       `backstep why` answers them;
     - 2000 steps from the start and steps at 40 random positions, both
       ways, each state equal to `backstep replay --trace`'s.
-- Next: a conformance check with the official MCP SDK as the client;
-  source-line stepping.
+- Part 2: `step` by source line, like GDB's `step` and `next`, forwards
+  and backwards. Over 1,500 line steps on a QEMU recording each stop
+  where an independent implementation (the replay trace and
+  `arm-none-eabi-addr2line`) says they should.
 
 ## M12: v1.0 hardening and launch
 

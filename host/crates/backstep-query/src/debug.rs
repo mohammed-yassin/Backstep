@@ -181,6 +181,18 @@ impl<'a> DebugInfo<'a> {
         (address < start + (*size).max(2)).then(|| name.clone())
     }
 
+    /// The source line of `address` from the line table alone, as a key
+    /// to compare (the file's index among the line table's files, and the
+    /// line); `None` without one. Quick enough to ask for every
+    /// instruction, which [`DebugInfo::location`] is not.
+    #[must_use]
+    pub fn line_key(&self, address: u32) -> Option<(usize, u32)> {
+        let address = address & !1;
+        let i = self.lines.partition_point(|r| r.0 <= address);
+        let &(start, end, file, line) = self.lines.get(i.checked_sub(1)?)?;
+        (address >= start && address < end && line != 0).then_some((file, line))
+    }
+
     /// Source location of `address`.
     #[must_use]
     pub fn location(&self, address: u32) -> Location {

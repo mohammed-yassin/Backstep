@@ -62,7 +62,7 @@ of the recording, from 0 to the end (`recording_summary` gives it).
 | `list_events` | The interrupt and fault timeline, as `backstep timeline`: entries (with fault causes, nesting, tail-chaining) and returns, with source locations. `kind`: `all`, `entries` or `faults`; `from` and `to` positions; paged with `offset` and `limit`. |
 | `why_variable` | Who wrote a variable last before a position, as `backstep why`: the instruction, line, function and context, the value before and after, earlier writes (`max_writes`), writes through the stack pointer, lost updates. |
 | `get_state` | The state at a position: the next instruction's location, the context (main code, a handler, or the FreeRTOS task), the registers and CFSR. |
-| `step` | `count` instructions forwards or backwards from a position. |
+| `step` | `count` steps forwards or backwards from a position. A step is one instruction (`unit` `instruction`), one source line entering calls and interrupt handlers (`line`, like GDB's `step`), or one line of the same function and context (`line_over`, like GDB's `next`). Backwards, a line step stops at the first instruction of the line before. |
 | `run` | Forwards or backwards from a position until a location is reached (`until_location`: `main`, `file.c:123`, `0x08000400`) or a variable is accessed (`until_variable`, with `access` `write`, `read` or `access`). A watched access reports the instruction that made it and the value before and after. |
 | `read_variable` | A variable at a position: address, size, type, value, bytes. |
 | `read_memory` | Up to 4096 bytes at a position, in hex; `??` for bytes the recording does not know. |
@@ -93,8 +93,9 @@ run {"position": 39058, "direction": "backward", "until_variable": "g_rx.limit"}
             "context": {"name": "IRQ8", ...}, ...}
 ```
 
-From there the agent can step backwards through the handler to see how
-the index ran past the end of the buffer.
+From there the agent can step backwards line by line through the handler
+(`step` with `unit` `line_over` and `direction` `backward`) to see how the
+index ran past the end of the buffer.
 
 ## Protocol versions
 

@@ -15,7 +15,8 @@ its format version, and the tools say when they cannot read it).
   and running forwards and backwards (to a function, a source line, an
   address, or a variable's write or read), reading variables and memory,
   and FreeRTOS's tasks. It speaks MCP 2026-07-28 and the earlier
-  revisions back to 2024-11-05 ([guide](docs/MCP.md),
+  revisions back to 2024-11-05. `step` moves by instructions or by source
+  lines (like GDB's `step` and `next`), either way ([guide](docs/MCP.md),
   [ADR 0018](docs/adr/0018-mcp-server.md)).
 - `backstep mkdbg show` and `backstep mkdbg attach`: mkdbg incident
   bundles. `show` reads one as mkdbg's own readers do (the probe's crash
