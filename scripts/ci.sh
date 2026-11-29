@@ -108,6 +108,12 @@ run_firmware() {
     step "FreeRTOS in GDB: info threads lists the tasks; a waiting task's registers, read from its stack, are the ones it resumes with"
     python3 scripts/gdb-rtos-test.py --backstep host/target/release/backstep \
         --elf firmware/build/qemu-mps2-an386/rtos_demo.elf
+    step "FreeRTOS race: backstep why finds the lost update between two tasks and names them"
+    python3 scripts/why-test.py --backstep host/target/release/backstep --firmware firmware/build/qemu-mps2-an386 \
+        --rtos-race firmware/build/qemu-mps2-an386/rtos_race.elf
+    step "FreeRTOS on the NUCLEO-F411RE image: 20 runs recorded from a task on QEMU netduinoplus2, all replay exactly"
+    python3 scripts/qemu-nucleo-irq-smoke.py --backstep host/target/release/backstep \
+        --elf firmware/build/nucleo-f411re/record_rtos_hw.elf --rtos
     step "STM32 HAL: the STM32CubeIDE example (ST's HAL, built as CubeIDE builds it, Debug and Release) records 5 runs on QEMU netduinoplus2, all replay exactly"
     cube="$(scripts/fetch-stm32cube.sh)"
     make -C examples/stm32cubeide-nucleo-f411re CUBE="$cube"

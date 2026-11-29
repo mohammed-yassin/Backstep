@@ -1,6 +1,6 @@
 # ADR 0015: Recording firmware that runs FreeRTOS
 
-**Status:** Accepted (M8, parts 1 and 2)
+**Status:** Accepted (M8)
 
 ## Context
 
@@ -54,6 +54,14 @@ the main stack. The recorder assumed the recording ends on it too.
   - Other ports (Cortex-M3/M0 without the FP registers) would need their
     own layout.
 
+- **Tasks in queries (part 3).** `backstep why` attributes each thread-mode
+  access to the running task (`pxCurrentTCB` at that instruction), so its
+  lost-update rule (ADR 0011) finds races between tasks as well as
+  between a task and an interrupt.
+- **`bs_record_end()` restores the caller's PRIMASK** (part 3). It used to
+  leave interrupts masked, so a task that recorded twice waited forever
+  for the tick.
+
 ## Consequences
 
 - No RTOS-specific code in the recorder or replay: FreeRTOS's port runs
@@ -76,6 +84,13 @@ recording starts and ends in a task. `scripts/replay-rtos-test.py`:
   S0-S31 and FPSCR included (about 500,000 states each), across context
   switches and lazy FP preservation;
 - re-signed corruptions of interrupts and loads are detected.
+
+`scripts/why-test.py --rtos-race` records `rtos_race.c`, where two
+tasks add to a counter without a lock. `why` finds the lost update: the
+read in one task, the other task's overwritten writes, the stale store.
+`record_rtos_hw.c` is the demo on the NUCLEO-F411RE, recording 20 runs
+from a task (`scripts/hil/m8_nucleo_f411re.py`). CI runs it on QEMU's
+STM32F405, where 20 of 20 replay.
 
 `scripts/gdb-rtos-test.py` checks the threads:
 - `info threads` lists the five tasks with their states at two

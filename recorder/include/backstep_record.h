@@ -113,7 +113,9 @@ void bs_record_dma_clear(void);
  */
 int bs_record_begin(const struct bs_record_config *cfg);
 
-/* End the recording. Replay stops at this point and checks the state. */
+/* End the recording. Replay stops at this point and checks the state.
+ * Interrupts are masked inside, and the caller's PRIMASK is back on
+ * return. */
 void bs_record_end(void);
 
 /*

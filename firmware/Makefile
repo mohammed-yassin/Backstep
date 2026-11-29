@@ -290,8 +290,38 @@ $(QEMU_RTOS): $(QEMU_DIR)/rtos_demo.c $(RTOS_DIR)/kernel.a $(COMMON_SRC) $(RECOR
 	    -Wl,-Map=$(@:.elf=.map) -o $@ $(QEMU_DIR)/rtos_demo.c $(COMMON_SRC) $(RECORD_SRC) $(RTOS_DIR)/kernel.a -lgcc
 	$(SIZE) $@
 
+QEMU_RTOS_RACE := $(BUILD)/qemu-mps2-an386/rtos_race.elf
+
+$(QEMU_RTOS_RACE): $(QEMU_DIR)/rtos_race.c $(RTOS_DIR)/kernel.a $(COMMON_SRC) $(RECORD_SRC) $(ROOT)/recorder/include/backstep_record.h $(ROOT)/recorder/include/backstep_irq.h $(QEMU_DIR)/link.ld common/qemu_test.h common/semihost.h
+	@mkdir -p $(@D)
+	$(CC) $(filter-out $(ARCHFLAGS),$(CFLAGS)) $(FPUFLAGS) $(RTOS_INC) -I $(ROOT)/recorder/src \
+	    $(filter-out $(ARCHFLAGS),$(LDFLAGS)) $(FPUFLAGS) -T $(QEMU_DIR)/link.ld \
+	    -Wl,-Map=$(@:.elf=.map) -o $@ $(QEMU_DIR)/rtos_race.c $(COMMON_SRC) $(RECORD_SRC) $(RTOS_DIR)/kernel.a -lgcc
+	$(SIZE) $@
+
+# The NUCLEO-F411RE image: the kernel again, for its 16 MHz clock and a
+# smaller heap.
+NUCLEO_RTOS_DIR := $(BUILD)/nucleo-f411re/rtos
+NUCLEO_RTOS_DEFS := -DBS_RTOS_CPU_HZ=16000000u -DconfigTOTAL_HEAP_SIZE=20480
+NUCLEO_REC_RTOS := $(BUILD)/nucleo-f411re/record_rtos_hw.elf
+
+$(NUCLEO_RTOS_DIR)/kernel.a: $(addprefix $(FREERTOS)/,$(RTOS_KERNEL)) common/freertos/FreeRTOSConfig.h
+	@mkdir -p $(NUCLEO_RTOS_DIR)/obj
+	cd $(NUCLEO_RTOS_DIR)/obj && $(CC) $(FPUFLAGS) $(NUCLEO_RTOS_DEFS) -std=c99 -O2 -g3 -Wall -ffreestanding \
+	    -ffunction-sections -fdata-sections $(addprefix -I $(CURDIR)/,common/freertos) -I $(FREERTOS)/include \
+	    -I $(FREERTOS)/portable/GCC/ARM_CM4F -c $(addprefix $(FREERTOS)/,$(RTOS_KERNEL))
+	$(CROSS)ar rcs $@ $(NUCLEO_RTOS_DIR)/obj/*.o
+
+$(NUCLEO_REC_RTOS): targets/nucleo-f411re/record_rtos_hw.c $(NUCLEO_RTOS_DIR)/kernel.a targets/nucleo-f411re/nucleo_test.h $(COMMON_SRC) $(RECORD_SRC) targets/nucleo-f411re/link.ld common/test_harness.h $(ROOT)/recorder/include/backstep_record.h $(ROOT)/recorder/include/backstep_irq.h
+	@mkdir -p $(@D)
+	$(CC) $(filter-out $(ARCHFLAGS),$(CFLAGS)) $(FPUFLAGS) $(NUCLEO_RTOS_DEFS) $(RTOS_INC) -I targets/nucleo-f411re \
+	    -I $(ROOT)/recorder/src $(filter-out $(ARCHFLAGS),$(LDFLAGS)) $(FPUFLAGS) -T targets/nucleo-f411re/link.ld \
+	    -Wl,-Map=$(@:.elf=.map) -o $@ targets/nucleo-f411re/record_rtos_hw.c $(COMMON_SRC) $(RECORD_SRC) \
+	    $(NUCLEO_RTOS_DIR)/kernel.a -lgcc
+	$(SIZE) $@
+
 .PHONY: rtos rtos-test
-rtos: $(QEMU_RTOS)
+rtos: $(QEMU_RTOS) $(QEMU_RTOS_RACE) $(NUCLEO_REC_RTOS) $(NUCLEO_REC_RTOS:.elf=.bin)
 
 rtos-test: $(QEMU_RTOS)
 	python3 $(ROOT)/scripts/replay-rtos-test.py --backstep $(ROOT)/host/target/release/backstep \

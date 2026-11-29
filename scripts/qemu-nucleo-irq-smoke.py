@@ -29,7 +29,10 @@ With --cube the image is the STM32CubeIDE HAL example
 check is scripts/hil/m7_cube_nucleo_f411re.py: 5 recordings of HAL code
 replay exactly.
 
-Usage: qemu-nucleo-irq-smoke.py --backstep <backstep> --elf <record_irq_hw.elf> [--fpu | --dma | --cube]
+With --rtos the image is record_rtos_hw.elf (FreeRTOS, M8) and the check
+is scripts/hil/m8_nucleo_f411re.py: 20 recordings made from a task.
+
+Usage: qemu-nucleo-irq-smoke.py --backstep <backstep> --elf <record_irq_hw.elf> [--fpu | --dma | --cube | --rtos]
 
 SPDX-License-Identifier: MIT
 """
@@ -54,6 +57,7 @@ def main() -> int:
     ap.add_argument("--fpu", action="store_true", help="the hard-float image: check with the M7 script")
     ap.add_argument("--dma", action="store_true", help="the DMA image: check with the M7 DMA script")
     ap.add_argument("--cube", action="store_true", help="the CubeIDE HAL example: check with the M7 cube script")
+    ap.add_argument("--rtos", action="store_true", help="the FreeRTOS image: check with the M8 script")
     args = ap.parse_args()
     backstep = str(Path(args.backstep).resolve())
     elf = Path(args.elf).resolve()
@@ -76,6 +80,8 @@ def main() -> int:
         extra: list[str] = []
         if args.dma:
             script, mode = "m7_dma_nucleo_f411re.py", "--no-dma"
+        elif args.rtos:
+            script, mode = "m8_nucleo_f411re.py", "--sources-overall"
         elif args.cube:
             script, mode = "m7_cube_nucleo_f411re.py", "--sources-overall"
             extra = ["--release"] if "Release" in elf.parts else []

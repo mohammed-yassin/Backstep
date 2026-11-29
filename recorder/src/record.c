@@ -228,11 +228,18 @@ int bs_record_begin(const struct bs_record_config *cfg)
 
 void bs_record_end(void)
 {
+    uint32_t masked = primask();
+
     /* Interrupts after this point would be recorded but never replayed. */
     __asm__ volatile("cpsid i" ::: "memory");
     /* Replay stops at the entry of this bs_snapshot_take() call. The CPU
      * state is in g_rec.end.cpu, which is already in .backstep. */
     (void)bs_snapshot_take(&g_rec.end.cpu, record_finish);
+    /* Not recorded any more: the caller's PRIMASK comes back (an RTOS
+     * task, which relies on interrupts, may record again). */
+    if (masked == 0u) {
+        __asm__ volatile("cpsie i" ::: "memory");
+    }
 }
 
 struct writer {

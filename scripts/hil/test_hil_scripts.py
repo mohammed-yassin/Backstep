@@ -27,6 +27,7 @@ M4 = HERE / "m4_nucleo_f411re.py"
 M7 = HERE / "m7_nucleo_f411re.py"
 M7_DMA = HERE / "m7_dma_nucleo_f411re.py"
 M7_CUBE = HERE / "m7_cube_nucleo_f411re.py"
+M8 = HERE / "m8_nucleo_f411re.py"
 EXPECTED_FP = HERE.parents[1] / "firmware/common/fp_probe_expected.txt"
 
 
@@ -130,6 +131,33 @@ def m7_cube_console(runs: int = 5, no_timer_run: int = 0, none_run: int = 0) -> 
         block = [hexed[i:i + 64] for i in range(0, len(hexed), 64)]
         lines += [f"BSREC BEGIN {len(data)}", *block, f"BSREC END 0x{zlib.crc32(data):08X}"]
     lines += ["PASS every run recorded", "RESULT PASS"]
+    return lines
+
+
+def fake_rtos_recording(sources: list[int]) -> bytes:
+    """Interrupt events in thread mode (tasks): xPSR without an exception."""
+    import struct
+    import zlib
+    events = b"".join(struct.pack("<20I", exc, *([0] * 16), 0x01000000, 0, 0) for exc in sources)
+    payload = struct.pack("<3I", len(sources), 0, 0x20020000) + events
+    body = struct.pack("<4I", 0x43525342, 2, 16, 1) + b"IRQS" + struct.pack("<I", len(payload)) + payload
+    body += struct.pack("<I", zlib.crc32(payload))
+    return body + struct.pack("<I", zlib.crc32(body))
+
+
+def m8_console(runs: int = 20, no_timer_run: int = 0, none_run: int = 0) -> list[str]:
+    import zlib
+    lines = ["BACKSTEP-M8 NUCLEO-F411RE FreeRTOS record and replay test"]
+    for n in range(1, runs + 1):
+        lines.append(f"BSREC RUN {n}")
+        if n == none_run:
+            lines.append("BSREC NONE loads 900 dropped 132 interrupts 40")
+            continue
+        data = fake_rtos_recording([15, 15] if n == no_timer_run else [15, 45, 15])
+        hexed = data.hex().upper()
+        block = [hexed[i:i + 64] for i in range(0, len(hexed), 64)]
+        lines += [f"BSREC BEGIN {len(data)}", *block, f"BSREC END 0x{zlib.crc32(data):08X}"]
+    lines += ["rtos: interrupts 300", "PASS 20 recordings complete", "PASS the TIM3 interrupt ran", "RESULT PASS"]
     return lines
 
 
@@ -340,6 +368,22 @@ def main() -> int:
         for name, lines, expect, stub, more in cube_cases:
             results.append(run_case(name, lines, 0.002, "", expect, script=M7_CUBE,
                                     extra=out_cube + ["--backstep", str(stub)] + more))
+
+        # M8: FreeRTOS, 20 runs recorded from a task.
+        out_m8 = ["--out-dir", str(Path(tmp) / "m8"), "--elf", "unused.elf"]
+        m8_cases = [
+            ("m8: healthy board, 20 runs replay, passes", m8_console(), True, stubs["ok"], []),
+            ("m8: one run diverging fails", m8_console(), False, diverge4, []),
+            ("m8: a run without TIM3 fails on the board", m8_console(no_timer_run=9), False, stubs["ok"], []),
+            ("m8: ...but not over all runs (QEMU)", m8_console(no_timer_run=9), True, stubs["ok"],
+             ["--sources-overall"]),
+            ("m8: a run the board could not record fails", m8_console(none_run=5), False, stubs["ok"], []),
+            ("m8: only 19 runs fails", m8_console(runs=19), False, stubs["ok"], []),
+            ("m8: silent board fails", [], False, stubs["ok"], []),
+        ]
+        for name, lines, expect, stub, more in m8_cases:
+            results.append(run_case(name, lines, 0.002, "", expect, script=M8,
+                                    extra=out_m8 + ["--backstep", str(stub)] + more))
     print(f"hil script self-test: {sum(results)}/{len(results)} cases correct")
     return 0 if all(results) else 1
 

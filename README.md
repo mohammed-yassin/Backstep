@@ -144,6 +144,12 @@ script, one in the HAL configuration, and the include, start, stop and
 send in `main.c`. Guide: [docs/CUBEIDE.md](docs/CUBEIDE.md); a complete
 example: [`examples/stm32cubeide-nucleo-f411re`](examples/stm32cubeide-nucleo-f411re).
 
+### FreeRTOS
+
+Recording works from a task; replay reproduces every task switch, GDB
+shows the tasks as threads (`info threads`), and `backstep why` names the
+task behind each access. Guide: [docs/FREERTOS.md](docs/FREERTOS.md).
+
 ### Supported hardware
 
 | Board | Status |
