@@ -90,7 +90,9 @@ void bs_irq_record(const uint32_t *callee, const uint32_t *frame,
  * instruction; bs_irq_record() detects this case (the inner event resumes
  * at this stub's first instruction) and gives the outer event the
  * peripheral-read count of its true interruption point.
- * Only the main stack (MSP) is supported by this prototype.
+ * The interrupted code may run on either stack: its frame is on the
+ * process stack (PSP) when EXC_RETURN bit 2 says so, as under an RTOS
+ * (M8). The stub itself always runs on the main stack.
  */
 #define BS_IRQ_STUB(stub, handler)                                           \
     __attribute__((naked)) void stub(void)                                   \
@@ -99,7 +101,10 @@ void bs_irq_record(const uint32_t *callee, const uint32_t *frame,
                          "push {r4-r11, lr}\n\t"                             \
                          "sub sp, #4\n\t"                                    \
                          "add r0, sp, #4\n\t"                                \
-                         "add r1, sp, #40\n\t"                               \
+                         "tst lr, #4\n\t" /* frame on the process stack? */  \
+                         "ite eq\n\t"                                        \
+                         "addeq r1, sp, #40\n\t"                             \
+                         "mrsne r1, psp\n\t"                                 \
                          "mrs r2, ipsr\n\t"                                  \
                          "movw r3, #:lower16:" #stub "\n\t"                  \
                          "movt r3, #:upper16:" #stub "\n\t"                  \
@@ -140,7 +145,10 @@ void bs_irq_record(const uint32_t *callee, const uint32_t *frame,
                          "push {r4-r11, lr}\n\t"                             \
                          "sub sp, #4\n\t"                                    \
                          "add r0, sp, #4\n\t"                                \
-                         "add r1, sp, #40\n\t"                               \
+                         "tst lr, #4\n\t" /* frame on the process stack? */  \
+                         "ite eq\n\t"                                        \
+                         "addeq r1, sp, #40\n\t"                             \
+                         "mrsne r1, psp\n\t"                                 \
                          "mrs r2, ipsr\n\t"                                  \
                          "movw r3, #:lower16:" #stub "\n\t"                  \
                          "movt r3, #:upper16:" #stub "\n\t"                  \

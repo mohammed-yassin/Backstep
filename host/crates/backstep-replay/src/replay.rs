@@ -275,6 +275,10 @@ struct ReplayBus<'a> {
 /// (`BS_TRAP_STACK_BYTES` in `backstep_mmio.h`).
 const TRAP_STACK_BYTES: u32 = 520;
 
+/// Stack below SP the snapshot code uses (`BS_SNAPSHOT_SAVE_BYTES` in
+/// `backstep_snapshot.h`).
+const SNAPSHOT_SAVE_BYTES: u32 = 1024;
+
 /// On the chip every peripheral access raised the capture's MemManage (or
 /// HardFault) exception, which leaves its exception frame below SP, with
 /// the registers as they are after the access, and zeros below that.
@@ -654,11 +658,15 @@ fn check_end(cpu: &Cpu, rec: &Recording, loads: usize, irqs: usize) -> Result<u3
     let mut crc = 0;
     for &(address, len) in &rec.end.regions {
         // The DMA buffers' bytes count as zeros (the recorder's rule: the
-        // DMA controller may still be writing them).
+        // DMA controller may still be writing them), and so do the
+        // `BS_SNAPSHOT_SAVE_BYTES` below the end SP, where the recorder's
+        // final snapshot code ran (inside the static RAM when an RTOS
+        // task ends the recording on its own stack).
+        let scratch = rec.end.cpu.sp.wrapping_sub(SNAPSHOT_SAVE_BYTES)..rec.end.cpu.sp;
         let bytes: Vec<u8> = (0..len)
             .map(|i| {
                 let a = address.wrapping_add(i);
-                if in_dma(&rec.dma, a) {
+                if in_dma(&rec.dma, a) || scratch.contains(&a) {
                     0
                 } else {
                     cpu.memory.peek(a, 1).unwrap_or(0) as u8

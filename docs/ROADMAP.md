@@ -20,7 +20,7 @@ Status legend: **Done** (merged, automated criteria met) ·
 | M5 | GDB with step-back, v0.1 release | Done (v0.1.0; binaries published when the tag is pushed) |
 | M6 | "Who wrote this?" queries | Done |
 | M7 | Real-world STM32 firmware (FPU, DMA, HAL) | Done |
-| M8 | FreeRTOS | Planned |
+| M8 | FreeRTOS | In progress |
 | M9 | Field flight recorder | Planned |
 | M10 | mkdbg interoperability | Planned |
 | M11 | MCP server for AI agents | Planned |
@@ -226,6 +226,14 @@ It also checks a crash's fault, its cause, and the call that led to it.
 - Adding Backstep to a CubeIDE project takes 10 or fewer lines of setup.
 
 ## M8: FreeRTOS
+
+**Status: in progress.**
+
+- Part 1: FreeRTOS firmware records and replays exactly, recorded from
+  inside a task ([ADR 0015](adr/0015-freertos.md)); a QEMU demo with four
+  tasks, queues and an interrupt, 20 of 20 runs, traces equal QEMU's.
+- Next: GDB threads (`info threads` from the kernel's task lists) and a
+  race-condition example; then the NUCLEO-F411RE check.
 
 **Acceptance criteria**
 - A demo with 4 tasks, queues and an interrupt replays exactly
