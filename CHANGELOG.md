@@ -9,6 +9,14 @@ its format version, and the tools say when they cannot read it).
 
 ### Added
 
+- `backstep mcp`: a Model Context Protocol server for AI agents, on stdio.
+  It has 9 read-only tools: a recording's summary, its interrupt and
+  fault timeline, who wrote a variable, the state at any position, stepping
+  and running forwards and backwards (to a function, a source line, an
+  address, or a variable's write or read), reading variables and memory,
+  and FreeRTOS's tasks. It speaks MCP 2026-07-28 and the earlier
+  revisions back to 2024-11-05 ([guide](docs/MCP.md),
+  [ADR 0018](docs/adr/0018-mcp-server.md)).
 - `backstep mkdbg show` and `backstep mkdbg attach`: mkdbg incident
   bundles. `show` reads one as mkdbg's own readers do (the probe's crash
   summary, the timeline, the triage verdicts) and checks the Backstep

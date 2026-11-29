@@ -124,6 +124,9 @@ run_firmware() {
     step "FreeRTOS race: backstep why finds the lost update between two tasks and names them"
     python3 scripts/why-test.py --backstep host/target/release/backstep --firmware firmware/build/qemu-mps2-an386 \
         --rtos-race firmware/build/qemu-mps2-an386/rtos_race.elf
+    step "MCP: a scripted client, as a 2025-11-25 and a 2026-07-28 host, queries the timeline, asks who wrote a variable (the example bugs, the FreeRTOS race) and steps through a recording, every state equal to the replay trace"
+    python3 scripts/mcp-test.py --backstep host/target/release/backstep --firmware firmware/build/qemu-mps2-an386 \
+        --rtos-elf firmware/build/qemu-mps2-an386/rtos_race.elf
     step "Flight recorder under FreeRTOS: checkpoints from a task, 5 of 5 recordings of the last stretch replay exactly"
     python3 scripts/replay-flight-test.py --backstep host/target/release/backstep \
         --elf firmware/build/qemu-mps2-an386/replay_irq_test_flight.elf \

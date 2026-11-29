@@ -224,6 +224,43 @@ impl<'a> DebugInfo<'a> {
         loc
     }
 
+    /// The start of the function `name` in the symbol table.
+    #[must_use]
+    pub fn function_address(&self, name: &str) -> Option<u32> {
+        self.functions.iter().find(|f| f.0 == name).map(|f| f.1)
+    }
+
+    /// The addresses where code for source line `line` of `file` starts:
+    /// the first address of each run of the line table's rows for that
+    /// line (a line can have several, as a loop's condition or inlined
+    /// copies). `file` matches a file's full name or its last components
+    /// (`main.c`, `src/main.c`).
+    #[must_use]
+    pub fn line_addresses(&self, file: &str, line: u32) -> Vec<u32> {
+        let wanted = file.trim_start_matches("./");
+        let matches = |i: usize| {
+            self.files
+                .get(i)
+                .is_some_and(|f| f == wanted || f.ends_with(&format!("/{wanted}")))
+        };
+        let mut out = Vec::new();
+        for (i, &(start, _, f, l)) in self.lines.iter().enumerate() {
+            if l != line || !matches(f) {
+                continue;
+            }
+            let continues = i
+                .checked_sub(1)
+                .and_then(|j| self.lines.get(j))
+                .is_some_and(|&(_, end, pf, pl)| end == start && pl == line && pf == f);
+            if !continues {
+                out.push(start);
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
     /// The address and size of `expression`: a global variable's name,
     /// then any number of `.member` and `[index]`; or `0xADDRESS:SIZE`.
     ///

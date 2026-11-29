@@ -127,6 +127,23 @@ enum Command {
         #[arg(long, default_value_t = 100_000_000)]
         max_instructions: u64,
     },
+    /// Serve the Model Context Protocol on stdin and stdout, so that an AI
+    /// agent can debug recordings: the interrupt and fault timeline, who
+    /// wrote a variable, the state at any position, and stepping and
+    /// running forwards and backwards.
+    ///
+    /// Give the firmware and the recording here to make them the default
+    /// for every tool call; a call can name others. In Claude Code:
+    /// `claude mcp add backstep -- backstep mcp firmware.elf run.bsr`.
+    Mcp {
+        /// The firmware ELF that was recorded (the default for tool calls).
+        elf: Option<PathBuf>,
+        /// Recording file (.bsr) (the default for tool calls).
+        recording: Option<PathBuf>,
+        /// Give up checking a recording after this many instructions.
+        #[arg(long, default_value_t = 100_000_000)]
+        max_instructions: u64,
+    },
     /// mkdbg incident bundles (<https://github.com/JialongWang1201/mkdbg>):
     /// read one as mkdbg does, or add a Backstep recording to one.
     Mkdbg {
@@ -678,6 +695,24 @@ fn main() -> ExitCode {
             json,
             max_instructions,
         } => timeline(&elf, &recording, json, max_instructions).unwrap_or_else(|code| code),
+        Command::Mcp {
+            elf,
+            recording,
+            max_instructions,
+        } => {
+            if elf.is_some() != recording.is_some() {
+                eprintln!("backstep mcp: give both the firmware and the recording, or neither");
+                return ExitCode::from(2);
+            }
+            let mut server = backstep_mcp::Server::new(elf, recording, max_instructions);
+            match server.serve(std::io::stdin().lock(), std::io::stdout().lock()) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => {
+                    eprintln!("backstep mcp: {err}");
+                    ExitCode::from(2)
+                }
+            }
+        }
         Command::Mkdbg { action } => match action {
             MkdbgAction::Show { bundle, json } => mkdbg::show(&bundle, json),
             MkdbgAction::Attach { bundle, recording } => mkdbg::attach(&bundle, &recording),
