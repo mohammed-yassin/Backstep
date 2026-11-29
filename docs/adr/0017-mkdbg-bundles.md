@@ -1,6 +1,6 @@
 # ADR 0017: mkdbg incident bundles
 
-**Status:** Accepted (M10, part 1)
+**Status:** Accepted (M10)
 
 ## Context
 
@@ -30,6 +30,17 @@ any depth:
   most.
 - An event is a fault if its flags contain `fault` or its message
   contains `Fault`.
+
+The probe crash report is written by `wire` (MIT, C, the same author;
+read at commit `7b02a8d`), `host/wire_crash.c`:
+- the keys, in this order: `halt_signal`, `halt_signal_name`,
+  `registers` (r0–r12, sp, lr, pc, xpsr, each `"0x%08x"`), `cfsr`,
+  `cfsr_decoded` (`"NAME — description; ..."`), `stack_frames`,
+  `stack_dump_hex`, `timestamp`, `wire_version`;
+- the signal is the one the fault shim passes: 11 for HardFault,
+  MemManage and BusFault, 4 for UsageFault;
+- 256 bytes of stack from sp, and a backtrace that takes up to 8 words
+  of them with the Thumb bit set in `0x08000001..0x08FFFFFF`.
 
 M10 asks Backstep to read and write such bundles, with round-trip tests
 on mkdbg's own sample files.
@@ -100,17 +111,89 @@ a top-level member, `backstep`:
   read from its source at that commit. If mkdbg changes them, this ADR and
   the readers are checked against the new commit.
 
+**Write a crash report from a crash recording (part 2).** `backstep mkdbg
+export <elf> <recording>` writes the report `wire` would write for the
+recorded fault, with the recording attached:
+- **Where:** the last entry to a fault handler in the recording (from the
+  exception events). The replay stops at the handler's first
+  instruction, where the probe would halt.
+- **The frame:** LR holds EXC_RETURN. Bit 2 picks PSP or MSP, bit 4 the
+  8-word frame or the 26-word one with the FP part, and xPSR bit 9 the
+  alignment word. r0–r3, r12, lr, pc and xPSR are the frame's first 8
+  words; r4–r11 are the core's; sp is the address above the frame.
+- **Checked before written:** the faulting instruction does not complete,
+  so the replay one instruction earlier holds the faulting context.
+  Registers r0–r15 and xPSR (but bit 9) must equal the frame's. If not,
+  `export` fails: the report would be wrong, and this is where a frame
+  read wrongly (PSP, the FP part, the alignment word) shows.
+- **wire's layout, byte for byte,** its decoding table, its signals and
+  names, its backtrace. Three differences, each needed:
+  - `generator` (`backstep 0.1.0`) takes `wire_version`'s place: it is
+    not a version of `wire`.
+  - `cfsr_decoded` stops at the last whole fault name within 255 bytes:
+    mkdbg refuses a longer one (below).
+  - The stack dump is only the bytes the recording knows. Memory above
+    the stack pointer at the recording's start was never captured, and
+    guessing it would make the backtrace up.
+- An existing bundle is never overwritten.
+
+**Check a crash report against its recording.** `backstep mkdbg check
+<bundle> <elf>` replays the attached recording to its last fault and
+compares the signal, pc, lr, sp and CFSR of mkdbg's crash summary, and
+every register of a top-level `registers` object, with the replay's.
+Missing values are left out; a value that is not a 32-bit hex string
+differs. This is what catches a probe and a recording that disagree
+about the same crash, and an edited bundle.
+
+**Tests for part 2.**
+- Unit tests: the signal per exception, the decoding and its limit, the
+  string escaping, the backtrace, the exact layout.
+- CLI tests on a committed crash recording: the exported bundle reads as
+  mkdbg reads it; `check` agrees; a changed pc or register, or one that
+  is not 32-bit hex, is reported; a recording without a fault, an
+  existing bundle and a bundle without a crash dump are refused.
+- `scripts/mkdbg-test.py`: 9 crashes on QEMU, from the soft-float,
+  hard-float and flight recorder images (the FP frames included). Each
+  report has `wire`'s keys in order and mkdbg's limits, its pc is the
+  one the firmware's fault handler printed from the frame (independent
+  of the replay), and `check` agrees and then reports a changed pc, lr
+  and r4.
+- A fault on a task's stack (PSP) is not exercised end to end yet: the
+  FreeRTOS demos do not fault. The PSP choice is one bit of EXC_RETURN,
+  and the self-check covers it when it runs.
+
+**For mkdbg's maintainer.** Reading `wire` and mkdbg side by side found
+three things the coordination issue would raise, besides the `backstep`
+member and a version field:
+1. **`wire` reads an FP frame from the wrong words.** With EXC_RETURN bit
+   4 clear, `core_frame_offset` (`src/wire_regs_cm.c`) skips 18 words
+   before r0. On Cortex-M the integer registers come first in the
+   extended frame too (r0–r3, r12, lr, pc, xPSR, then S0–S15, FPSCR and a
+   reserved word), so the offset should be 0. sp is then 26 words (plus
+   alignment) above the frame, not 8. As written, a fault with an active
+   FP context reports FP registers as r0–xPSR.
+2. **`wire` can write a report mkdbg refuses.** `cfsr_decoded` is
+   decoded into 512 bytes, but mkdbg's crash summary reads at most 255
+   and refuses the bundle beyond that. A few fault bits at once are
+   enough (each part is a name and a description).
+3. **A UsageFault's signal has no name.** The UsageFault shim passes 4
+   (SIGILL), but `signal_name` has no case for 4, so the report says
+   `"UNKNOWN"`. Backstep writes the same, to stay byte for byte with
+   `wire`.
+
 ## Consequences
 
 - mkdbg users can keep a Backstep recording with an incident, and anyone
   with Backstep can check it and replay it. mkdbg itself ignores the
   member.
-- Part 2 is planned in the other direction: a bundle in mkdbg's
-  crash-report shape, written from a Backstep crash recording (the
-  faulting registers and CFSR at the fault), and a check of a bundle's
-  crash summary against the replay of its attached recording.
+- A recorded crash becomes an mkdbg incident without a probe attached at
+  the time, and a probe's report can be checked against a recording of
+  the same crash.
+- If `wire` fixes the FP frame (point 1), Backstep's output for FP faults
+  already matches the fix; until then, a `wire` report of an FP fault and
+  Backstep's for the same crash differ, and `check` shows where.
 - **Coordination with mkdbg's maintainer.** The roadmap asks for an issue
   on mkdbg's repository: to agree on the `backstep` member and on a
-  version field for bundles. That is a post on someone else's project, so
-  it waits for this project's maintainer to open it or approve it. It is
-  pending.
+  version field for bundles, and to report the three points above. That
+  is a post on someone else's project, so it waits for this project's
+  maintainer to open it or approve it. It is pending.

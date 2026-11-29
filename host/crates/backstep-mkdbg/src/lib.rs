@@ -14,6 +14,7 @@
 //! a key `events`. The `backstep` member therefore never uses those names
 //! ([`MKDBG_KEYS`]).
 
+pub mod crash;
 pub mod json;
 
 use std::fmt;

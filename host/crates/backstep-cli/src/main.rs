@@ -159,6 +159,39 @@ enum MkdbgAction {
         /// Recording file (.bsr).
         recording: PathBuf,
     },
+    /// Write a crash bundle as mkdbg's probe writes one (signal, the
+    /// faulting registers, CFSR, stack), from the fault a recording ends
+    /// in, with the recording attached.
+    ///
+    /// Exit status: 0 written, 1 no fault in the recording or it does not
+    /// replay, 2 unusable input or the bundle exists.
+    Export {
+        /// The firmware ELF that was recorded.
+        elf: PathBuf,
+        /// Recording file (.bsr) that ends in a fault.
+        recording: PathBuf,
+        /// The bundle to write (a file, or an incident directory for its
+        /// bundle.json); it must not exist yet.
+        #[arg(long)]
+        out: PathBuf,
+        /// Give up checking the recording after this many instructions.
+        #[arg(long, default_value_t = 100_000_000)]
+        max_instructions: u64,
+    },
+    /// Check a bundle's crash dump (mkdbg's crash summary, and the probe's
+    /// registers) against the replay of the recording attached to it.
+    ///
+    /// Exit status: 0 they agree, 1 they differ or the recording does not
+    /// check out, 2 no crash dump or no recording to check.
+    Check {
+        /// The bundle (bundle.json), or an mkdbg incident directory.
+        bundle: PathBuf,
+        /// The firmware ELF that was recorded.
+        elf: PathBuf,
+        /// Give up checking the recording after this many instructions.
+        #[arg(long, default_value_t = 100_000_000)]
+        max_instructions: u64,
+    },
 }
 
 fn read(path: &PathBuf) -> Result<Vec<u8>, ExitCode> {
@@ -648,6 +681,17 @@ fn main() -> ExitCode {
         Command::Mkdbg { action } => match action {
             MkdbgAction::Show { bundle, json } => mkdbg::show(&bundle, json),
             MkdbgAction::Attach { bundle, recording } => mkdbg::attach(&bundle, &recording),
+            MkdbgAction::Export {
+                elf,
+                recording,
+                out,
+                max_instructions,
+            } => mkdbg::export(&elf, &recording, &out, max_instructions),
+            MkdbgAction::Check {
+                bundle,
+                elf,
+                max_instructions,
+            } => mkdbg::check(&bundle, &elf, max_instructions),
         }
         .unwrap_or_else(|code| code),
     }

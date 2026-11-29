@@ -24,3 +24,6 @@ clap = { version = "4.5", features = ["derive"] }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+backstep-mkdbg = { path = "../backstep-mkdbg" }
