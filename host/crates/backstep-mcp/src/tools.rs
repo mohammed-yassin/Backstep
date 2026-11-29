@@ -26,6 +26,10 @@ const MAX_READ: u32 = 4096;
 const MAX_EVENTS: u64 = 1000;
 /// How long a run may take before it stops where it got to.
 const RUN_LIMIT: Duration = Duration::from_secs(60);
+/// The most lines a step moves.
+const MAX_LINES: u64 = 10_000;
+/// The most instructions one line step searches, either way.
+const LINE_LIMIT: u64 = 1 << 22;
 
 /// A tool's definition, as `tools/list` gives it.
 pub struct Tool {
@@ -216,14 +220,22 @@ pub fn list() -> Vec<Tool> {
         },
         Tool {
             name: "step",
-            title: "Step instructions",
-            description: "Move count instructions forwards or backwards from a position and return the \
-                state there. Stops early at the start or the end of the recording.",
+            title: "Step instructions or source lines",
+            description: "Move count steps forwards or backwards from a position and return the state \
+                there. A step is one instruction (unit instruction), one source line, entering calls \
+                and interrupt handlers (unit line, like GDB's step), or one source line of the same \
+                function and context, over calls and interrupts (unit line_over, like GDB's next; it \
+                leaves the function when it returns, but not a handler: from a handler it goes on \
+                in that handler, so use unit line to follow its return). Backwards, a line step stops at the first \
+                instruction of the line before. Stops early at the start or the end of the recording, \
+                or (limit) if no other line comes within 4 million instructions.",
             input: schema(
                 &[
                     ("position", position_arg("Where to step from.")),
-                    ("count", json!({"type": "integer", "minimum": 1, "maximum": MAX_STEP, "default": 1})),
+                    ("count", json!({"type": "integer", "minimum": 1, "maximum": MAX_STEP, "default": 1,
+                        "description": "Steps: instructions (at most 100,000,000) or lines (at most 10,000)."})),
                     ("direction", json!({"type": "string", "enum": ["forward", "backward"], "default": "forward"})),
+                    ("unit", json!({"type": "string", "enum": ["instruction", "line", "line_over"], "default": "instruction"})),
                 ],
                 &["position"],
             ),
@@ -231,7 +243,7 @@ pub fn list() -> Vec<Tool> {
                 &[
                     ("from", json!({"type": "integer"})),
                     ("position", json!({"type": "integer"})),
-                    ("stopped", json!({"type": "string", "enum": ["count", "start", "end"]})),
+                    ("stopped", json!({"type": "string", "enum": ["count", "start", "end", "limit"]})),
                     ("state", state_schema()),
                 ],
                 &["from", "position", "stopped", "state"],
@@ -650,8 +662,34 @@ fn why_variable(s: &mut Session<'_>, args: &Args) -> Result<Value, String> {
 fn step(s: &mut Session<'_>, args: &Args) -> Result<Value, String> {
     let from = position(s, args, "position")?.unwrap_or(0);
     let count = args.get("count").and_then(Value::as_u64).unwrap_or(1);
+    let backward = text(args, "direction") == Some("backward");
+    let over = match text(args, "unit").unwrap_or("instruction") {
+        "line" => Some(false),
+        "line_over" => Some(true),
+        _ => None,
+    };
+    if let Some(over) = over {
+        if count > MAX_LINES {
+            return Err(format!("step: count is at most {MAX_LINES} lines"));
+        }
+        let (mut at, mut stopped) = (from, "count");
+        for _ in 0..count {
+            let (p, why) = if backward {
+                line_back(s, at, over)?
+            } else {
+                line_forward(s, at, over)?
+            };
+            at = p;
+            if let Some(why) = why {
+                stopped = why;
+                break;
+            }
+        }
+        let state = state_at(s, at)?;
+        return Ok(json!({"from": from, "position": at, "stopped": stopped, "state": state}));
+    }
     let end = s.timeline.end();
-    let (to, stopped) = if text(args, "direction") == Some("backward") {
+    let (to, stopped) = if backward {
         match from.checked_sub(count) {
             Some(p) => (p, "count"),
             None => (0, "start"),
@@ -664,6 +702,106 @@ fn step(s: &mut Session<'_>, args: &Args) -> Result<Value, String> {
     };
     let state = state_at(s, to)?;
     Ok(json!({"from": from, "position": to, "stopped": stopped, "state": state}))
+}
+
+/// What a line step compares at each position: the source line, the
+/// exception number, the stack pointer.
+#[derive(Clone, Copy)]
+struct Here {
+    line: Option<(usize, u32)>,
+    ipsr: u32,
+    sp: u32,
+}
+
+fn here(s: &Session<'_>) -> Here {
+    let cpu = s.timeline.cpu();
+    Here {
+        line: s.debug.line_key(cpu.r[15]),
+        ipsr: cpu.ipsr,
+        sp: cpu.r[13],
+    }
+}
+
+/// Whether a line step from `start` can stop at `h`: a known line; for
+/// `over`, in the same context and not in a deeper frame (a call: the
+/// stack pointer below the start's).
+fn counts(h: Here, start: Here, over: bool) -> bool {
+    h.line.is_some() && (!over || (h.ipsr == start.ipsr && h.sp >= start.sp))
+}
+
+/// One line forwards: the first later position on another line.
+fn line_forward(
+    s: &mut Session<'_>,
+    from: u64,
+    over: bool,
+) -> Result<(u64, Option<&'static str>), String> {
+    seek(s, from)?;
+    let start = here(s);
+    for _ in 0..LINE_LIMIT {
+        if s.timeline.step().map_err(|e| format!("replay: {e}"))? == Stop::End {
+            return Ok((s.timeline.position(), Some("end")));
+        }
+        let h = here(s);
+        if counts(h, start, over) && h.line != start.line {
+            return Ok((s.timeline.position(), None));
+        }
+    }
+    Ok((s.timeline.position(), Some("limit")))
+}
+
+/// One line backwards: the first instruction of the run of the line
+/// executed before `from`'s (in the same frame, for `over`). Replays
+/// windows before `from`, growing them until the run's start is in one.
+fn line_back(
+    s: &mut Session<'_>,
+    from: u64,
+    over: bool,
+) -> Result<(u64, Option<&'static str>), String> {
+    seek(s, from)?;
+    let start = here(s);
+    let mut window = 4096u64;
+    loop {
+        let lo = from.saturating_sub(window);
+        seek(s, lo)?;
+        let mut seen = Vec::with_capacity(usize::try_from(from - lo).unwrap_or(0));
+        while s.timeline.position() < from {
+            seen.push(here(s));
+            s.timeline.step().map_err(|e| format!("replay: {e}"))?;
+        }
+        // The latest position on another line, then back to where that
+        // line's run begins (positions that do not count are passed over:
+        // no line, a call, an interrupt).
+        let found = seen
+            .iter()
+            .rposition(|h| counts(*h, start, over) && h.line != start.line)
+            .map(|q| {
+                let line = seen[q].line;
+                let mut first = q;
+                for i in (0..q).rev() {
+                    if !counts(seen[i], start, over) {
+                        continue;
+                    }
+                    if seen[i].line != line {
+                        return (first, true);
+                    }
+                    first = i;
+                }
+                (first, false)
+            });
+        let offset = |i: usize| lo + i as u64;
+        match found {
+            Some((first, true)) => return Ok((offset(first), None)),
+            Some((first, false)) if lo == 0 => return Ok((offset(first), None)),
+            None if lo == 0 => return Ok((0, Some("start"))),
+            _ if window >= LINE_LIMIT => {
+                return Ok(match found {
+                    Some((first, _)) => (offset(first), Some("limit")),
+                    None => (from, Some("limit")),
+                });
+            }
+            _ => window *= 4,
+        }
+    }
 }
 
 /// The breakpoint addresses for a location: a function, a line, an address.

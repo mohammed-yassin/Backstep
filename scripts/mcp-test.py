@@ -22,7 +22,11 @@ recordings made on QEMU it:
      random positions, stepping backwards too; `run` back from the end
      until g_rx.limit is written stops at why's last write, and `run` to
      the source line of the bug stops on it, in the handler.
-  4. The protocol over a real pipe: an unsupported version gets the
+  4. Steps by source line (unit line, like GDB's step, and line_over,
+     like its next), forwards and backwards, from the start and from
+     random positions: every stop equals the one an independent
+     implementation finds from the trace and `arm-none-eabi-addr2line`.
+  5. The protocol over a real pipe: an unsupported version gets the
      modern error, a legacy request before `initialize` is refused, a bad
      argument is a tool error, and the server exits when its input closes.
 
@@ -142,6 +146,44 @@ def trace_states(path: Path) -> list[tuple[int, ...]]:
     """r0-r15 and xPSR before every instruction, from `replay --trace`."""
     values = [int(v, 16) for v in re.findall(r"=([0-9a-f]{8})", path.read_text())]
     return [tuple(values[i:i + 17]) for i in range(0, len(values) - 16, 17)]
+
+
+class Lines:
+    """Line steps computed from the trace and addr2line, independently of
+    the server's DWARF reading."""
+
+    def __init__(self, elf: Path, states: list[tuple[int, ...]]) -> None:
+        pcs = sorted({st[15] & ~1 for st in states})
+        out = subprocess.run(["arm-none-eabi-addr2line", "-e", str(elf)], input="\n".join(f"{a:x}" for a in pcs),
+                             capture_output=True, text=True, check=True).stdout.splitlines()
+        where = {}
+        for a, line in zip(pcs, out):
+            file, _, n = line.split(" ")[0].rpartition(":")
+            where[a] = (file, int(n)) if n.isdigit() and int(n) != 0 and file != "??" else None
+        self.line = [where[st[15] & ~1] for st in states]
+        self.ipsr = [st[16] & 0x1FF for st in states]
+        self.sp = [st[13] for st in states]
+
+    def counts(self, q: int, p: int, over: bool) -> bool:
+        return self.line[q] is not None and (not over or (self.ipsr[q] == self.ipsr[p] and self.sp[q] >= self.sp[p]))
+
+    def forward(self, p: int, over: bool) -> int | None:
+        for q in range(p + 1, len(self.line)):
+            if self.counts(q, p, over) and self.line[q] != self.line[p]:
+                return q
+        return None
+
+    def backward(self, p: int, over: bool) -> int | None:
+        q = next((q for q in range(p - 1, -1, -1) if self.counts(q, p, over) and self.line[q] != self.line[p]), None)
+        if q is None:
+            return None
+        first = q
+        for i in range(q - 1, -1, -1):
+            if self.counts(i, p, over):
+                if self.line[i] != self.line[q]:
+                    break
+                first = i
+        return first
 
 
 def registers(state: dict) -> tuple[int, ...]:
@@ -307,6 +349,35 @@ def main() -> int:
         after = modern.call("read_variable", variable="g_rx.limit", position=back["position"] + 1)
         check(before["value"] == limit and after["value"] == why["value"] != limit,
               f"read_variable: g_rx.limit is {limit} before the store and {why['value']} after it")
+        # 4. Line steps, against the independent implementation.
+        lines = Lines(overrun_elf, states)
+        rng = random.Random(7)
+        for unit, over in (("line", False), ("line_over", True)):
+            bad, n = [], 0
+            starts = [0] + rng.sample(range(end + 1), 15)
+            for start in starts:
+                for direction in ("forward", "backward"):
+                    p = start
+                    for _ in range(25):
+                        want = (lines.forward if direction == "forward" else lines.backward)(p, over)
+                        s = modern.call("step", position=p, unit=unit, direction=direction)
+                        n += 1
+                        got = s["position"] if s["stopped"] == "count" else None
+                        if got != want:
+                            bad.append((unit, direction, p, got, want, s["stopped"]))
+                        if got is None:
+                            break
+                        loc = s["state"]["location"]
+                        if Path(loc["file"] or "").name != Path(lines.line[got][0]).name or loc["line"] != lines.line[got][1]:
+                            bad.append((unit, direction, p, "location", loc, lines.line[got]))
+                        p = got
+            check(not bad and n > 400, f"step: {n} {unit} steps forwards and backwards from 16 positions, each "
+                  "stop the one found independently from the trace and addr2line", f"{bad[:4]}")
+        counted = modern.call("step", position=0, unit="line", count=10)
+        one_by_one = 0
+        for _ in range(10):
+            one_by_one = modern.call("step", position=one_by_one, unit="line")["position"]
+        check(counted["position"] == one_by_one, "step: 10 lines at once stop where 10 single line steps do")
         err = modern.tool_error("step", position=end + 1)
         check(err is not None and "past the end" in err, "protocol: a position past the end is a tool error", str(err))
         check(modern.close() == 0, "protocol: the server exits (status 0) when its input closes")

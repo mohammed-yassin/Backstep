@@ -1,6 +1,6 @@
 # ADR 0018: An MCP server for AI agents
 
-**Status:** Accepted (M11, part 1)
+**Status:** Accepted (M11)
 
 ## Context
 
@@ -104,7 +104,8 @@ its input closes.
   `max_writes` and `writes_total` added.
 - `get_state`: the next instruction's location, the context (main code,
   a handler, or the FreeRTOS task), and the registers, CFSR included.
-- `step`: up to 100 million instructions, either way.
+- `step`: up to 100 million instructions, or up to 10,000 source lines,
+  either way (part 2, below).
 - `run`: forwards or backwards to a location (a function, `file.c:line`,
   or an address) or a variable access (write, read or either), or to an
   end.
@@ -140,6 +141,28 @@ anything runs.
 - Every result is computed from the replay. Firmware strings (task
   names) are passed through as data.
 
+**Source-line steps (part 2).** Agents think in lines, not instructions,
+so `step` takes a `unit`:
+- `instruction` (the default).
+- `line`, like GDB's `step`: forwards to the first later position whose
+  instruction is on another known source line, entering calls and
+  interrupt handlers.
+- `line_over`, like GDB's `next`: the same, counting only positions in
+  the same context (exception number) and frame (stack pointer not below
+  the start's). It passes over calls and interrupts, and leaves the
+  function when it returns. From a handler it stays in that handler's
+  context, because a stack pointer cannot tell its return from a
+  preemption.
+- Backwards, a line step stops at the first instruction of the run of
+  the line executed before. It replays windows before the position,
+  4,096 instructions and then four times larger each time, until the
+  run's start is in one.
+- A line step gives up (`limit`) after 4 million instructions with no
+  other line.
+- Lines come from the line table alone (`DebugInfo::line_key`), quick
+  enough to look up for every instruction. Code without line information
+  (no DWARF, a library without it) never stops a line step.
+
 ## Tests
 
 - **`host/crates/backstep-mcp/tests/server.rs`**: runs on every platform
@@ -172,6 +195,11 @@ anything runs.
   - running backwards to the write that corrupted `g_rx.limit`, and
     forwards to its source line;
   - `list_tasks` and task contexts;
+  - line steps of both kinds, forwards and backwards, 25 at a time from
+    the start and 15 random positions (over 1,500 steps). Each stop is
+    the one a second implementation finds from `backstep replay
+    --trace`'s states and `arm-none-eabi-addr2line`'s lines, independent
+    of the server's DWARF reading;
   - the protocol over a real pipe: the errors, and the exit when input
     closes.
 
@@ -184,6 +212,7 @@ anything runs.
 - Our own protocol code has to follow MCP's revisions. The two eras and
   their differences are pinned by the tests, and the server says which
   versions it speaks.
-- Part 2 is planned:
-  - a conformance check with the official MCP SDK as the client;
-  - source-line stepping.
+- There is no conformance run with an official MCP SDK as the client.
+  It would install and run a third-party package in the test
+  environment. The scripted client covers the protocol from the
+  revisions' text, and the Rust tests pin each era's messages.

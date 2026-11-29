@@ -656,3 +656,32 @@ fn stepping_and_running() {
     );
     assert_eq!(unknown["bytes"], "????");
 }
+
+#[test]
+fn line_steps_without_line_information() {
+    // The fixture's ELF has no debug sections: no instruction has a line,
+    // so a line step runs to the end (or the start).
+    let mut s = server();
+    let f = call(&mut s, "step", &json!({"position": 1000, "unit": "line"}));
+    assert_eq!(
+        (f["stopped"].as_str(), f["position"].as_u64()),
+        (Some("end"), Some(236_432))
+    );
+    let b = call(
+        &mut s,
+        "step",
+        &json!({"position": 1000, "unit": "line_over", "direction": "backward"}),
+    );
+    assert_eq!(
+        (b["stopped"].as_str(), b["position"].as_u64()),
+        (Some("start"), Some(0))
+    );
+    let r = call_raw(
+        &mut s,
+        "step",
+        &json!({"position": 0, "unit": "line", "count": 10_001}),
+    );
+    assert_eq!(r["isError"], true);
+    let r = call_raw(&mut s, "step", &json!({"position": 0, "unit": "lines"}));
+    assert!(r["content"][0]["text"].as_str().unwrap().contains("one of"));
+}
