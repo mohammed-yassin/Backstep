@@ -72,6 +72,9 @@ keeps it small enough for a microcontroller's RAM.
 - `backstep-mcp`: the Model Context Protocol server (`backstep mcp`): the
   queries and the timeline as tools for AI agents
   ([ADR 0018](adr/0018-mcp-server.md)).
+- `backstep-fuzz`: fuzz testing of what Backstep reads from outside
+  (recordings, the serial text form, mkdbg bundles, MCP requests) and of
+  the replay engine ([ADR 0019](adr/0019-v1-hardening.md)).
 - `backstep-cli`: the `backstep` command.
 - `unsafe` code is forbidden in the workspace (`unsafe_code = "forbid"`).
 - The emulator is written from scratch so the whole project stays MIT

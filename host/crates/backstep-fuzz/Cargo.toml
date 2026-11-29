@@ -1,0 +1,25 @@
+[package]
+name = "backstep-fuzz"
+description = "Fuzz testing of Backstep's parsers and replay: recordings, the serial text format, mkdbg bundles, MCP requests"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[[bin]]
+name = "backstep-fuzz"
+path = "src/main.rs"
+
+[dependencies]
+backstep-core = { path = "../backstep-core" }
+backstep-emu = { path = "../backstep-emu" }
+backstep-mcp = { path = "../backstep-mcp" }
+backstep-mkdbg = { path = "../backstep-mkdbg" }
+backstep-replay = { path = "../backstep-replay" }
+serde_json = "1"
+
+[lints]
+workspace = true

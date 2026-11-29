@@ -85,6 +85,18 @@ name = "backstep-emu"
 version = "0.1.0"
 
 [[package]]
+name = "backstep-fuzz"
+version = "0.1.0"
+dependencies = [
+ "backstep-core",
+ "backstep-emu",
+ "backstep-mcp",
+ "backstep-mkdbg",
+ "backstep-replay",
+ "serde_json",
+]
+
+[[package]]
 name = "backstep-gdb"
 version = "0.1.0"
 dependencies = [

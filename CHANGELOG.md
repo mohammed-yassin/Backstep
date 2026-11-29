@@ -9,6 +9,12 @@ its format version, and the tools say when they cannot read it).
 
 ### Added
 
+- Fuzz testing (`host/crates/backstep-fuzz`): the recording parser, the
+  replay engine on recordings that parse, the serial text form, mkdbg
+  bundles and MCP requests. Mutants are re-signed to get past the
+  checksums, and properties are checked (round trips, unchanged mkdbg
+  readings, well-formed replies). It runs in CI on every commit
+  ([ADR 0019](docs/adr/0019-v1-hardening.md)).
 - `backstep mcp`: a Model Context Protocol server for AI agents, on stdio.
   It has 9 read-only tools: a recording's summary, its interrupt and
   fault timeline, who wrote a variable, the state at any position, stepping
