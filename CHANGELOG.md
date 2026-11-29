@@ -77,6 +77,15 @@ its format version, and the tools say when they cannot read it).
 - `backstep import <capture>`: recordings a board sent as text
   (`BSREC BEGIN` … `BSREC END`) back into `.bsr` files, each checked.
 
+- FreeRTOS: firmware running FreeRTOS records and replays exactly,
+  recorded from inside a task ([ADR 0015](docs/adr/0015-freertos.md)).
+  The interrupt stubs take the interrupted frame from the process stack
+  (tasks) as well as the main stack. The kernel's port runs unchanged:
+  PendSV and SVC are reproduced by replay, and the tick enters through a
+  stub. A demo with four tasks, queues and an interrupt is tested on QEMU
+  (`scripts/replay-rtos-test.py`, FreeRTOS from
+  `scripts/fetch-freertos.sh`).
+
 ### Fixed
 
 - The recorder gave an interrupt whose stub was preempted at its first
@@ -88,6 +97,9 @@ its format version, and the tools say when they cannot read it).
 
 - Recording format version 4: a `DMAR` chunk lists the DMA buffers, whose
   bytes count as zeros in the end RAM checksum. Version 3 is still read.
+- The end RAM checksum takes the 1 KB below the end SP as zeros (the
+  recorder's final snapshot code runs there), and its stack region starts
+  at MSP when the recording ends on a task's stack.
 - Recording format version 3: an `FPUS` chunk, and FPCCR in every
   interrupt event (which tells replay whether an interrupt tail-chained).
   Versions 1 and 2 are still read; a version 2 recording made with the

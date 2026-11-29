@@ -100,6 +100,11 @@ run_firmware() {
     step "DMA: NUCLEO-F411RE DMA image on QEMU netduinoplus2 (no DMA model there), 10 recordings with trapped buffer loads replay exactly"
     python3 scripts/qemu-nucleo-irq-smoke.py --backstep host/target/release/backstep \
         --elf firmware/build/nucleo-f411re/record_dma_hw.elf --dma
+    step "FreeRTOS: four tasks, queues and an interrupt, recorded from a task: 20 of 20 QEMU runs replay exactly; 2 traces equal QEMU's across context switches"
+    rtos="$(scripts/fetch-freertos.sh)"
+    make -C firmware rtos FREERTOS="$rtos"
+    python3 scripts/replay-rtos-test.py --backstep host/target/release/backstep \
+        --elf firmware/build/qemu-mps2-an386/rtos_demo.elf --runs 20 --traces 2
     step "STM32 HAL: the STM32CubeIDE example (ST's HAL, built as CubeIDE builds it, Debug and Release) records 5 runs on QEMU netduinoplus2, all replay exactly"
     cube="$(scripts/fetch-stm32cube.sh)"
     make -C examples/stm32cubeide-nucleo-f411re CUBE="$cube"

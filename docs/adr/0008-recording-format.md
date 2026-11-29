@@ -61,7 +61,9 @@ chunk    type (4 ASCII bytes), payload length, payload, CRC-32 of the payload
   DMAR   the DMA buffers (ADR 0013): count (at most 4), then base and size
          of each (a naturally aligned power of two, at least 32 bytes)
   END    end registers (struct bs_cpu_state), RAM CRC-32, region count,
-         the regions checksummed (the DMA buffers' bytes count as zeros)
+         the regions checksummed (the DMA buffers' bytes, and the 1 KB
+         below the end SP where the final snapshot code runs, count as
+         zeros; ADR 0013, ADR 0015)
 trailer  CRC-32 of every byte before it
 ```
 

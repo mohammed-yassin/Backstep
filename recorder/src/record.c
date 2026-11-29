@@ -52,18 +52,29 @@ void bs_record_dma_clear(void)
     g_dma_count = 0u;
 }
 
-/* CRC-32 of [address, address + length) with the DMA buffers' bytes
- * taken as zeros. */
-static uint32_t crc_without_dma(uint32_t crc, uint32_t address, uint32_t length)
+/* CRC-32 of [address, address + length) with the DMA buffers' bytes, and
+ * the BS_SNAPSHOT_SAVE_BYTES below the final SP (where the snapshot code
+ * that computes this runs: inside the static RAM when an RTOS task ends
+ * the recording on its own stack), taken as zeros. */
+static uint32_t crc_without_dma(uint32_t crc, uint32_t address, uint32_t length, uint32_t sp)
 {
     static const uint8_t zeros[32] = {0};
     uint32_t end = address + length;
+    struct bs_dma_region skip[BS_DMA_REGIONS_MAX + 1u];
+    uint32_t nskip = g_rec.dma_count, k;
+
+    for (k = 0; k < g_rec.dma_count; ++k) {
+        skip[k] = g_rec.dma[k];
+    }
+    skip[nskip].base = sp - BS_SNAPSHOT_SAVE_BYTES;
+    skip[nskip].size = BS_SNAPSHOT_SAVE_BYTES;
+    nskip++;
 
     while (address < end) {
         uint32_t next = end, i;
         int dma = 0;
-        for (i = 0; i < g_rec.dma_count; ++i) {
-            uint32_t b = g_rec.dma[i].base, e = g_rec.dma[i].base + g_rec.dma[i].size;
+        for (i = 0; i < nskip; ++i) {
+            uint32_t b = skip[i].base, e = skip[i].base + skip[i].size;
             if (address >= b && address < e) {
                 dma = 1;
                 next = e < end ? e : end;
@@ -76,9 +87,9 @@ static uint32_t crc_without_dma(uint32_t crc, uint32_t address, uint32_t length)
         if (dma) {
             uint32_t n = next - address;
             while (n != 0u) {
-                uint32_t k = n < sizeof zeros ? n : (uint32_t)sizeof zeros;
-                crc = bs_crc32_update(crc, zeros, k);
-                n -= k;
+                uint32_t piece = n < sizeof zeros ? n : (uint32_t)sizeof zeros;
+                crc = bs_crc32_update(crc, zeros, piece);
+                n -= piece;
             }
         } else {
             crc = bs_crc32_update(crc, (const void *)(uintptr_t)address, next - address);
@@ -160,10 +171,19 @@ static void record_finish(const struct bs_cpu_state *cpu)
     e->region_count = 2u;
     e->regions[0].address = (uint32_t)(uintptr_t)g_rec.cfg.ram_start;
     e->regions[0].length = span(g_rec.cfg.ram_start, g_rec.cfg.ram_end);
-    e->regions[1].address = cpu->sp;
-    e->regions[1].length = (uint32_t)(uintptr_t)g_rec.cfg.stack_top - cpu->sp;
-    e->ram_crc32 = crc_without_dma(0u, e->regions[0].address, e->regions[0].length);
-    e->ram_crc32 = crc_without_dma(e->ram_crc32, e->regions[1].address, e->regions[1].length);
+    {
+        /* The live part of the stack area. A task of an RTOS ends the
+         * recording on its own stack (PSP), which is in the static RAM
+         * above: then the main stack's live part. */
+        uint32_t top = (uint32_t)(uintptr_t)g_rec.cfg.stack_top;
+        uint32_t bottom = (uint32_t)(uintptr_t)g_rec.cfg.stack_bottom;
+        uint32_t sp = cpu->sp >= bottom && cpu->sp <= top ? cpu->sp : cpu->msp;
+        e->regions[1].address = sp;
+        e->regions[1].length = top - sp;
+    }
+    e->ram_crc32 = crc_without_dma(0u, e->regions[0].address, e->regions[0].length, cpu->sp);
+    e->ram_crc32 =
+        crc_without_dma(e->ram_crc32, e->regions[1].address, e->regions[1].length, cpu->sp);
     if (g_rec.state == REC_RECORDING) {
         g_rec.state = REC_DONE;
     }
