@@ -26,6 +26,7 @@ M3 = HERE / "m3_nucleo_f411re.py"
 M4 = HERE / "m4_nucleo_f411re.py"
 M7 = HERE / "m7_nucleo_f411re.py"
 M7_DMA = HERE / "m7_dma_nucleo_f411re.py"
+M7_CUBE = HERE / "m7_cube_nucleo_f411re.py"
 EXPECTED_FP = HERE.parents[1] / "firmware/common/fp_probe_expected.txt"
 
 
@@ -109,6 +110,22 @@ def m7_dma_console(runs: int = 10, transfers: int = 16, short_run: int = 0, quie
             lines.append("BSREC NONE loads 5000 dropped 904 interrupts 40")
             continue
         data = fake_dma_recording(0 if n == no_dma_run else 30, 0 if n == quiet_run else 5)
+        hexed = data.hex().upper()
+        block = [hexed[i:i + 64] for i in range(0, len(hexed), 64)]
+        lines += [f"BSREC BEGIN {len(data)}", *block, f"BSREC END 0x{zlib.crc32(data):08X}"]
+    lines += ["PASS every run recorded", "RESULT PASS"]
+    return lines
+
+
+def m7_cube_console(runs: int = 5, no_timer_run: int = 0, none_run: int = 0) -> list[str]:
+    import zlib
+    lines = ["BACKSTEP-M7 NUCLEO-F411RE STM32CubeIDE HAL example"]
+    for n in range(1, runs + 1):
+        lines.append(f"BSREC RUN {n}")
+        if n == none_run:
+            lines.append("BSREC NONE loads 1100 dropped 76 interrupts 30")
+            continue
+        data = fake_recording([15] if n == no_timer_run else [15, 44], 0)
         hexed = data.hex().upper()
         block = [hexed[i:i + 64] for i in range(0, len(hexed), 64)]
         lines += [f"BSREC BEGIN {len(data)}", *block, f"BSREC END 0x{zlib.crc32(data):08X}"]
@@ -305,6 +322,24 @@ def main() -> int:
         for name, lines, expect, stub, more in dma_cases:
             results.append(run_case(name, lines, 0.002, "", expect, script=M7_DMA,
                                     extra=out_dma + ["--backstep", str(stub)] + more))
+
+        # M7 CubeIDE example: 5 runs of HAL code.
+        out_cube = ["--out-dir", str(Path(tmp) / "m7cube"), "--elf", "unused.elf"]
+        cube_cases = [
+            ("m7 cube: healthy board, 5 runs replay, passes", m7_cube_console(), True, stubs["ok"], []),
+            ("m7 cube: one run diverging fails", m7_cube_console(), False, diverge4, []),
+            ("m7 cube: a run without TIM2 fails on the board", m7_cube_console(no_timer_run=2), False,
+             stubs["ok"], []),
+            ("m7 cube: ...but not over all runs (QEMU)", m7_cube_console(no_timer_run=2), True, stubs["ok"],
+             ["--sources-overall"]),
+            ("m7 cube: a run the board could not record fails", m7_cube_console(none_run=3), False,
+             stubs["ok"], []),
+            ("m7 cube: only 4 runs fails", m7_cube_console(runs=4), False, stubs["ok"], []),
+            ("m7 cube: silent board fails", [], False, stubs["ok"], []),
+        ]
+        for name, lines, expect, stub, more in cube_cases:
+            results.append(run_case(name, lines, 0.002, "", expect, script=M7_CUBE,
+                                    extra=out_cube + ["--backstep", str(stub)] + more))
     print(f"hil script self-test: {sum(results)}/{len(results)} cases correct")
     return 0 if all(results) else 1
 

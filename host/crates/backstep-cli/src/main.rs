@@ -1,6 +1,7 @@
 //! `backstep` command-line tool.
 //!
-//! `info`, `crc32`, `inspect` (a recording's contents), `replay` (re-run
+//! `info`, `crc32`, `import` (recordings a board sent as text, back into
+//! files), `inspect` (a recording's contents), `replay` (re-run
 //! a recording on the emulator and check it), `gdb` (debug a recording
 //! with GDB, forwards and backwards), `why` (who wrote a variable) and
 //! `timeline` (interrupts and faults).
@@ -26,6 +27,19 @@ enum Command {
     Crc32 {
         /// File to checksum.
         file: PathBuf,
+    },
+    /// Turn the recordings a board sent over its serial port as text
+    /// (between `BSREC BEGIN` and `BSREC END`) back into files: run-<n>.bsr
+    /// after a `BSREC RUN <n>` line, recording.bsr otherwise.
+    ///
+    /// Exit status: 0 all rebuilt, 1 some damaged or not recorded, 2 none
+    /// found or unreadable.
+    Import {
+        /// The captured console output.
+        capture: PathBuf,
+        /// Where to write the recordings.
+        #[arg(long, default_value = ".")]
+        out_dir: PathBuf,
     },
     /// Check a recording's integrity and summarise it.
     Inspect {
@@ -117,6 +131,46 @@ fn read(path: &PathBuf) -> Result<Vec<u8>, ExitCode> {
     std::fs::read(path).map_err(|err| {
         eprintln!("backstep: cannot read {}: {err}", path.display());
         ExitCode::from(2)
+    })
+}
+
+fn import(capture: &PathBuf, out_dir: &std::path::Path) -> Result<ExitCode, ExitCode> {
+    let text = String::from_utf8_lossy(&read(capture)?).into_owned();
+    let found = backstep_replay::text::import(&text);
+    if found.is_empty() {
+        eprintln!(
+            "backstep: {}: no recording (BSREC BEGIN ... BSREC END) in it",
+            capture.display()
+        );
+        return Err(ExitCode::from(2));
+    }
+    let unnumbered = found.iter().filter(|f| f.run.is_none()).count();
+    let mut bad = 0;
+    for (i, f) in found.iter().enumerate() {
+        let name = match f.run {
+            Some(n) => format!("run-{n}.bsr"),
+            None if unnumbered == 1 => "recording.bsr".to_string(),
+            None => format!("recording-{}.bsr", i + 1),
+        };
+        match &f.data {
+            Ok(data) => {
+                let path = out_dir.join(&name);
+                std::fs::write(&path, data).map_err(|err| {
+                    eprintln!("backstep: cannot write {}: {err}", path.display());
+                    ExitCode::from(2)
+                })?;
+                println!("{}: {} bytes", path.display(), data.len());
+            }
+            Err(why) => {
+                bad += 1;
+                println!("{name}: {why}");
+            }
+        }
+    }
+    Ok(if bad == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
     })
 }
 
@@ -492,6 +546,9 @@ fn main() -> ExitCode {
                 ExitCode::from(2)
             }
         },
+        Command::Import { capture, out_dir } => {
+            import(&capture, &out_dir).unwrap_or_else(|code| code)
+        }
         Command::Inspect { recording } => inspect(&recording).unwrap_or_else(|code| code),
         Command::Replay {
             elf,

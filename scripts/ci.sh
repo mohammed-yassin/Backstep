@@ -100,6 +100,14 @@ run_firmware() {
     step "DMA: NUCLEO-F411RE DMA image on QEMU netduinoplus2 (no DMA model there), 10 recordings with trapped buffer loads replay exactly"
     python3 scripts/qemu-nucleo-irq-smoke.py --backstep host/target/release/backstep \
         --elf firmware/build/nucleo-f411re/record_dma_hw.elf --dma
+    step "STM32 HAL: the STM32CubeIDE example (ST's HAL, built as CubeIDE builds it, Debug and Release) records 5 runs on QEMU netduinoplus2, all replay exactly"
+    cube="$(scripts/fetch-stm32cube.sh)"
+    make -C examples/stm32cubeide-nucleo-f411re CUBE="$cube"
+    python3 scripts/check-recorder-no-fpu.py examples/stm32cubeide-nucleo-f411re/build/Debug/example.elf
+    for config in Debug Release; do
+        python3 scripts/qemu-nucleo-irq-smoke.py --backstep host/target/release/backstep \
+            --elf "examples/stm32cubeide-nucleo-f411re/build/$config/example.elf" --cube
+    done
     step "Hardware test scripts: self-test against a simulated board"
     python3 scripts/hil/test_hil_scripts.py
 }
