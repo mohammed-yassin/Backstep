@@ -11,6 +11,7 @@ authors.workspace = true
 [dependencies]
 backstep-emu = { path = "../backstep-emu" }
 backstep-replay = { path = "../backstep-replay" }
+backstep-query = { path = "../backstep-query" }
 
 [lints]
 workspace = true

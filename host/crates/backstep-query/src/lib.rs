@@ -15,6 +15,7 @@
 #![allow(clippy::doc_markdown, clippy::cast_possible_truncation)]
 
 pub mod debug;
+pub mod freertos;
 
 use backstep_emu::cpu::exceptions::FAULT_CAUSES;
 use backstep_emu::memory::WatchKind;

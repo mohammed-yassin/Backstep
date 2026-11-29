@@ -322,8 +322,14 @@ fn gdb(
         timeline.end(),
         rec.irqs.len()
     );
+    let rtos = backstep_query::freertos::FreeRtos::find(&backstep_query::DebugInfo::new(&elf));
+    if rtos.is_some() {
+        eprintln!("backstep gdb: FreeRTOS found: its tasks are GDB's threads (info threads)");
+    }
     let result = if stdio {
-        backstep_gdb::serve(&mut timeline, &mut backstep_gdb::StdioConnection::new())
+        backstep_gdb::Server::new(&mut timeline)
+            .with_rtos(rtos)
+            .serve(&mut backstep_gdb::StdioConnection::new())
     } else {
         let listener = std::net::TcpListener::bind(("127.0.0.1", port)).map_err(|err| {
             eprintln!("backstep gdb: cannot listen on 127.0.0.1:{port}: {err}");
@@ -336,7 +342,9 @@ fn gdb(
             eprintln!("backstep gdb: {err}");
             ExitCode::from(2)
         })?;
-        backstep_gdb::serve(&mut timeline, &mut backstep_gdb::TcpConnection::new(stream))
+        backstep_gdb::Server::new(&mut timeline)
+            .with_rtos(rtos)
+            .serve(&mut backstep_gdb::TcpConnection::new(stream))
     };
     match result {
         Ok(_) => Ok(ExitCode::SUCCESS),

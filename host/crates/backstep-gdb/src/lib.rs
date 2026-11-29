@@ -18,6 +18,7 @@ use std::fmt::Write as _;
 use std::io;
 
 use backstep_emu::memory::WatchKind;
+use backstep_query::freertos::FreeRtos;
 use backstep_replay::{Stop, Timeline, Watchpoint};
 
 /// A byte stream to GDB.
@@ -155,6 +156,10 @@ pub struct Server<'t, 'r> {
     /// Watchpoints as GDB set them.
     watchpoints: Vec<Watchpoint>,
     last_stop: Stop,
+    /// FreeRTOS in the program: its tasks are GDB's threads.
+    rtos: Option<FreeRtos>,
+    /// The thread `Hg` selected for register reads (0: the running one).
+    selected: u32,
 }
 
 /// Why a session ended.
@@ -175,7 +180,68 @@ impl<'t, 'r> Server<'t, 'r> {
             breakpoints: HashMap::new(),
             watchpoints: Vec::new(),
             last_stop: Stop::Step,
+            rtos: None,
+            selected: 0,
         }
+    }
+
+    /// Show FreeRTOS's tasks as threads (`info threads`, `thread N`).
+    #[must_use]
+    pub fn with_rtos(mut self, rtos: Option<FreeRtos>) -> Self {
+        self.rtos = rtos;
+        self
+    }
+
+    fn word(&self, address: u32) -> Option<u32> {
+        let b = self.timeline.read_memory(address, 4);
+        let mut v = 0u32;
+        for (i, byte) in b.iter().enumerate() {
+            v |= u32::from((*byte)?) << (8 * i);
+        }
+        Some(v)
+    }
+
+    /// The tasks as GDB's threads: (thread id, TCB, description). The id
+    /// is the task's `uxTCBNumber` (small, and new for a task deleted and
+    /// created again), or its TCB address without it. Without FreeRTOS
+    /// (or before its scheduler has started), one thread, 1.
+    fn threads(&self) -> Vec<(u32, u32, String)> {
+        let Some(r) = &self.rtos else {
+            return vec![(1, 0, String::new())];
+        };
+        let tasks = r.tasks(&|a| self.word(a));
+        if tasks.is_empty() {
+            return vec![(1, 0, String::new())];
+        }
+        tasks
+            .into_iter()
+            .map(|t| {
+                let id = if t.number != 0 { t.number } else { t.tcb };
+                (id, t.tcb, format!("{} ({})", t.name, t.state))
+            })
+            .collect()
+    }
+
+    /// GDB's thread id of the running task.
+    fn current_thread(&self) -> u32 {
+        // The running task comes first.
+        self.threads().first().map_or(1, |t| t.0)
+    }
+
+    /// Register `n` of the selected thread: the core's for the running
+    /// one, else as the task's stack holds them.
+    fn thread_register(&self, n: usize) -> Option<u32> {
+        let threads = self.threads();
+        let running = threads.first().map_or(1, |t| t.0);
+        if self.selected == 0 || self.selected == running || n > 16 {
+            return register(self.timeline, n);
+        }
+        let tcb = threads.iter().find(|t| t.0 == self.selected)?.1;
+        let saved = self
+            .rtos
+            .as_ref()?
+            .saved_registers(tcb, &|a| self.word(a))?;
+        Some(saved[n])
     }
 
     /// Talk to GDB until it detaches or goes away.
@@ -204,16 +270,19 @@ impl<'t, 'r> Server<'t, 'r> {
     fn handle(&mut self, packet: &str, conn: &mut dyn Connection) -> Reply {
         let reply = |s: &str| Reply::Send(s.to_string());
         let (head, rest) = packet.split_at(packet.find([':', ';', ',']).unwrap_or(packet.len()));
+        if let Some(r) = self.thread_packet(packet, head, rest) {
+            return r;
+        }
         match packet.as_bytes().first().copied() {
             Some(b'?') => Reply::Send(self.stop_reply(self.last_stop)),
             Some(b'g') => Reply::Send(
                 (0..REGISTERS)
-                    .map(|n| hex_le(register(self.timeline, n).unwrap_or(0)))
+                    .map(|n| hex_le(self.thread_register(n).unwrap_or(0)))
                     .collect(),
             ),
             Some(b'p') => match usize::from_str_radix(&packet[1..], 16)
                 .ok()
-                .and_then(|n| register(self.timeline, n))
+                .and_then(|n| self.thread_register(n))
             {
                 Some(v) => Reply::Send(hex_le(v)),
                 None => reply("E00"),
@@ -243,7 +312,6 @@ impl<'t, 'r> Server<'t, 'r> {
             Some(b'b') if packet == "bs" => self.go(conn, Direction::Backward, false),
             Some(b'D') => Reply::SendThenDetach("OK".into()),
             Some(b'k') => Reply::Quit,
-            Some(b'H' | b'T') => reply("OK"),
             _ => match head {
                 "qSupported" => reply(
                     "PacketSize=4000;qXfer:features:read+;swbreak+;hwbreak+;\
@@ -259,9 +327,6 @@ impl<'t, 'r> Server<'t, 'r> {
                 }
                 "qXfer" => Self::xfer(rest),
                 "qAttached" => reply("1"),
-                "qC" => reply("QC1"),
-                "qfThreadInfo" => reply("m1"),
-                "qsThreadInfo" => reply("l"),
                 "qSymbol" => reply("OK"),
                 "qRcmd" => self.monitor(&rest[1..], conn),
                 "vCont?" => reply("vCont;c;C;s;S"),
@@ -273,6 +338,52 @@ impl<'t, 'r> Server<'t, 'r> {
                 "vKill" => Reply::SendThenDetach("OK".into()),
                 _ => reply(""), // not supported
             },
+        }
+    }
+
+    /// The packets about threads (FreeRTOS tasks), or None for the others.
+    fn thread_packet(&mut self, packet: &str, head: &str, rest: &str) -> Option<Reply> {
+        let send = |s: String| Some(Reply::Send(s));
+        let id = |s: &str| u32::from_str_radix(s.trim_start_matches(','), 16).unwrap_or(0);
+        match head {
+            "qC" => return send(format!("QC{:x}", self.current_thread())),
+            "qfThreadInfo" => {
+                let ids: Vec<String> = self
+                    .threads()
+                    .iter()
+                    .map(|t| format!("{:x}", t.0))
+                    .collect();
+                return send(format!("m{}", ids.join(",")));
+            }
+            "qsThreadInfo" => return send("l".into()),
+            "qThreadExtraInfo" => {
+                let wanted = id(rest);
+                let info = self
+                    .threads()
+                    .into_iter()
+                    .find(|t| t.0 == wanted)
+                    .map(|t| t.2)
+                    .unwrap_or_default();
+                return send(hex(info.as_bytes()));
+            }
+            _ => {}
+        }
+        match packet.as_bytes().first().copied() {
+            // Hg<id>: registers of that thread; Hc (continue) is always the
+            // whole machine.
+            Some(b'H') => {
+                if packet.as_bytes().get(1) == Some(&b'g') {
+                    let arg = &packet[2..];
+                    self.selected = if arg.starts_with('-') { 0 } else { id(arg) };
+                }
+                send("OK".into())
+            }
+            Some(b'T') => {
+                let wanted = id(&packet[1..]);
+                let alive = self.threads().iter().any(|t| t.0 == wanted);
+                send(if alive { "OK" } else { "E01" }.into())
+            }
+            _ => None,
         }
     }
 
@@ -393,8 +504,10 @@ impl<'t, 'r> Server<'t, 'r> {
         Reply::Send(self.stop_reply(Stop::End))
     }
 
-    fn stop_reply(&self, stop: Stop) -> String {
-        let thread = "thread:1;";
+    fn stop_reply(&mut self, stop: Stop) -> String {
+        self.selected = 0;
+        let thread = format!("thread:{:x};", self.current_thread());
+        let thread = thread.as_str();
         match stop {
             Stop::Step => format!("T05{thread}"),
             Stop::Breakpoint => {

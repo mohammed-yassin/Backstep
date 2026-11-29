@@ -87,6 +87,7 @@ name = "backstep-gdb"
 version = "0.1.0"
 dependencies = [
  "backstep-emu",
+ "backstep-query",
  "backstep-replay",
 ]
 

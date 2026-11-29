@@ -104,6 +104,38 @@ cd /tmp && qemu-system-arm -machine mps2-an386 -cpu cortex-m4 -nographic \
   <repo>/firmware/build/qemu-mps2-an386/demo_overrun.elf recording.bsr
 ```
 
+## FreeRTOS tasks as threads
+
+When the firmware runs FreeRTOS (and was built with debug information),
+`backstep gdb` shows its tasks as GDB's threads, at every position of
+the recording, forwards and backwards:
+
+```text
+(gdb) info threads
+  Id   Target Id                     Frame
+  1    Thread 4 (monitor (blocked))  xQueueReceive (...) at queue.c:1614
+  2    Thread 5 (IDLE (ready))       prvIdleTask (...) at tasks.c:5749
+* 3    Thread 3 (logger (running))   logger (...) at rtos_demo.c:143
+  4    Thread 1 (producer (blocked)) vTaskDelay (...) at tasks.c:2470
+  5    Thread 2 (consumer (blocked)) xQueueReceive (...) at queue.c:1614
+(gdb) thread 4
+(gdb) bt
+#0  vTaskDelay (...) at tasks.c:2470
+#1  producer (...) at rtos_demo.c:121
+```
+
+- The thread id after "Thread" is the task's number (`uxTCBNumber`, with
+  `configUSE_TRACE_FACILITY 1`), or its TCB's address without it.
+- The state comes from the kernel list the task is in: running, ready,
+  blocked (delayed, or waiting on a queue or semaphore), suspended, or
+  deleted.
+- A task that is not running shows the registers it will resume with.
+  The Cortex-M4F port's context switch left them on its stack.
+- The stop reply names the running task, so GDB switches to it when a
+  breakpoint hits in another task.
+- Threads are for looking. `continue` and `step` always run the whole
+  machine, all tasks and interrupts, as the recording does.
+
 ## Limits
 
 - **Ctrl-C:** it stops a long `continue` over TCP, but not over `--stdio`.

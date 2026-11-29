@@ -86,6 +86,13 @@ its format version, and the tools say when they cannot read it).
   (`scripts/replay-rtos-test.py`, FreeRTOS from
   `scripts/fetch-freertos.sh`).
 
+- `backstep gdb` shows FreeRTOS tasks as threads (`info threads`,
+  `thread N`, `bt` in a waiting task), found from the firmware's DWARF.
+  A task that is not running shows the registers it resumes with
+  ([guide](docs/GDB.md#freertos-tasks-as-threads)).
+- `DebugInfo::member()`: offsets of members inside a named type (from
+  DWARF), for reading a kernel's structures.
+
 ### Fixed
 
 - The recorder gave an interrupt whose stub was preempted at its first

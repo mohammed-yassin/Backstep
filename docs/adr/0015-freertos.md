@@ -1,6 +1,6 @@
 # ADR 0015: Recording firmware that runs FreeRTOS
 
-**Status:** Accepted (M8, part 1)
+**Status:** Accepted (M8, parts 1 and 2)
 
 ## Context
 
@@ -40,6 +40,20 @@ the main stack. The recorder assumed the recording ends on it too.
   not the chip's. A counter in the idle hook makes the rounds distinct.
   The demo does this.
 
+- **GDB threads (part 2).** `backstep gdb` finds FreeRTOS from the ELF's
+  DWARF (`pxCurrentTCB`, the kernel's task lists, the layouts of `TCB_t`,
+  `List_t` and `ListItem_t`), so no kernel configuration is assumed.
+  - It walks the lists in the replayed memory at each stop and answers
+    `qfThreadInfo`, `qThreadExtraInfo` (name and state), `qC` and `T`.
+  - `Hg` selects a thread for register reads. A task that is not running
+    has its registers read from its stack, in the Cortex-M4F port's
+    layout: r4-r11 and EXC_RETURN at `pxTopOfStack`, S16-S31 if it had an
+    FP context, then the hardware frame.
+  - The thread id is `uxTCBNumber` (`configUSE_TRACE_FACILITY`), or the
+    TCB address without it.
+  - Other ports (Cortex-M3/M0 without the FP registers) would need their
+    own layout.
+
 ## Consequences
 
 - No RTOS-specific code in the recorder or replay: FreeRTOS's port runs
@@ -62,3 +76,10 @@ recording starts and ends in a task. `scripts/replay-rtos-test.py`:
   S0-S31 and FPSCR included (about 500,000 states each), across context
   switches and lazy FP preservation;
 - re-signed corruptions of interrupts and loads are detected.
+
+`scripts/gdb-rtos-test.py` checks the threads:
+- `info threads` lists the five tasks with their states at two
+  positions;
+- `bt` in a blocked task's thread reaches its function;
+- for every task not running, the registers its thread shows equal the
+  core's when that task next resumes (r0-r12, SP, LR, PC).
