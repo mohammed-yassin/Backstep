@@ -106,6 +106,9 @@ int bs_record_dma_buffer(const void *buffer, uint32_t size);
 /* Forget every registered DMA buffer. */
 void bs_record_dma_clear(void);
 
+/* The number of registered DMA buffers. */
+uint32_t bs_record_dma_count(void);
+
 /*
  * Start recording: capture peripheral loads, then take the snapshot.
  * Returns 0 when recording (and when replayed), -1 if the core has no MPU.

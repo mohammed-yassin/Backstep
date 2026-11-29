@@ -32,8 +32,8 @@ LDFLAGS := $(ARCH) -T STM32F411RETX_FLASH.ld --specs=nosys.specs -Wl,--gc-sectio
 HAL_SRC := $(addprefix $(HAL)/Src/stm32f4xx_hal, .c _cortex.c _rcc.c _rcc_ex.c _gpio.c _dma.c \
            _dma_ex.c _exti.c _flash.c _flash_ex.c _pwr.c _pwr_ex.c _tim.c _tim_ex.c _uart.c)
 # Backstep: the recorder's sources (in CubeIDE, a source folder).
-BACKSTEP_SRC := $(addprefix $(ROOT)/recorder/src/, backstep.c record.c snapshot.c irq_record.c \
-                thumb_ldst.c mpu_trap.c cube.c)
+BACKSTEP_SRC := $(addprefix $(ROOT)/recorder/src/, backstep.c record.c record_dma.c snapshot.c \
+                irq_record.c thumb_ldst.c mpu_trap.c cube.c)
 SRC := $(wildcard Core/Src/*.c) $(DEV)/Source/Templates/system_stm32f4xx.c $(HAL_SRC) $(BACKSTEP_SRC)
 STARTUP := $(DEV)/Source/Templates/gcc/startup_stm32f411xe.s
 

@@ -20,6 +20,14 @@
  * replay must find the right one (ADR 0009, lookahead).
  * The recording goes to "recording.bsr".
  *
+ * Built with BS_TEST_FLIGHT (replay_irq_test_flight.elf, M9), the flight
+ * recorder records instead, from the start, with a checkpoint every 4
+ * rounds and rings small enough to wrap many times: the recording written
+ * is the last stretch that fit. "r=<seed>" then also resets the core
+ * after the stop and writes the recording after the restart, from memory
+ * that survived it; "x=<seed>" and "z=<seed>" do the same but first damage
+ * the saved events or the store, which must make the write refuse.
+ *
  * Built with BS_TEST_FPU (replay_irq_test_fp.elf, hard float, M7), the
  * FPU is enabled before recording, the main code does floating-point work
  * between the integer work, and the SysTick and timer 1 handlers do too
@@ -34,6 +42,9 @@
 #include "backstep.h"
 #include "backstep_irq.h"
 #include "backstep_record.h"
+#ifdef BS_TEST_FLIGHT
+#include "backstep_flight.h"
+#endif
 #include "qemu_test.h"
 #include "vectors.h"
 
@@ -71,9 +82,24 @@ volatile uint32_t g_spin_stop __attribute__((used));
 static uint32_t g_target = DEFAULT_INTERRUPTS;
 static void (*volatile g_callback)(void);
 
+#ifdef BS_TEST_FLIGHT
+#define FLIGHT_MMIO 1024u
+#define FLIGHT_IRQS 128u
+#define FLIGHT_STORE 3072u
+static struct bs_mmio_event g_mmio_ring[FLIGHT_MMIO] BS_NOINIT;
+static struct bs_irq_event g_irq_ring[FLIGHT_IRQS] BS_NOINIT;
+static uint32_t g_store[FLIGHT_STORE] BS_NOINIT;
+static uint32_t g_reset_mode;
+/* The checkpoints' cost, in ticks of the 25 MHz dual timer (program
+ * state: replay reproduces it). */
+static uint32_t g_cp_ticks_max;
+static uint32_t g_cp_ticks_total;
+static uint32_t g_cp_count;
+#else
 static struct bs_mmio_event g_log[16384] BS_STATE;
 static struct bs_irq_event g_irqs[2048] BS_STATE;
 static uint8_t g_ram[16384] BS_STATE;
+#endif
 
 void MemManage_Handler(void) __attribute__((naked));
 void MemManage_Handler(void)
@@ -304,15 +330,79 @@ static void put(const void *data, uint32_t len, void *ctx)
     g_write_ok &= semihost_write(g_handle, data, len) == 0;
 }
 
-static void write_recording(void)
+#ifdef BS_TEST_FLIGHT
+static void flight_report(void)
+{
+    const struct bs_flight_status *st = bs_flight_status();
+    test_puts("flight: checkpoints ");
+    test_put_u32(st->checkpoints);
+    test_puts(" segments ");
+    test_put_u32(st->segments);
+    test_puts(" evicted ");
+    test_put_u32(st->evicted);
+    test_puts(" overflows ");
+    test_put_u32(st->overflows);
+    test_puts(" failed ");
+    test_put_u32(st->failed_snapshots);
+    test_puts(" snapshot ");
+    test_put_u32(st->last_raw_bytes);
+    test_puts(" packed ");
+    test_put_u32(st->last_packed_bytes);
+    test_puts(" loads ");
+    test_put_u32(st->loads);
+    test_puts(" interrupts ");
+    test_put_u32(st->interrupts);
+    test_puts("\n");
+    test_puts("MEASURE checkpoint_timer_ticks max=");
+    test_put_u32(g_cp_ticks_max);
+    test_puts(" mean=");
+    test_put_u32(g_cp_count != 0u ? g_cp_ticks_total / g_cp_count : 0u);
+    test_puts(" count=");
+    test_put_u32(g_cp_count);
+    test_puts("\n");
+}
+
+static void checkpoint(void)
+{
+    uint32_t t0 = REG32(TIMER2 + T_VALUE), t1;
+    bs_flight_checkpoint();
+    t1 = REG32(TIMER2 + T_VALUE); /* counts down */
+    if (t0 - t1 > g_cp_ticks_max) {
+        g_cp_ticks_max = t0 - t1;
+    }
+    g_cp_ticks_total += t0 - t1;
+    g_cp_count++;
+}
+
+/* Reset the core (SYSRESETREQ); RAM, BS_NOINIT memory included, stays. */
+static void reset_core(void)
+{
+    test_puts("resetting\n");
+    REG32(0xE000ED0Cu) = 0x05FA0004u;
+    for (;;) {
+    }
+}
+#endif
+
+/* expect: whether a recording should come out (the flight recorder
+ * refuses one that lost events or was damaged). */
+static void write_recording(int expect)
 {
     static const char k_name[] = "recording.bsr";
     uint32_t bytes;
     g_handle = semihost_open_write(k_name, sizeof k_name - 1u);
     g_write_ok = g_handle != 0xFFFFFFFFu;
+#ifdef BS_TEST_FLIGHT
+    bytes = bs_flight_write(put, 0);
+#else
     bytes = bs_record_write(put, 0);
+#endif
     semihost_close(g_handle);
-    test_check(bytes != 0u && g_write_ok != 0u, "recording.bsr written");
+    if (expect) {
+        test_check(bytes != 0u && g_write_ok != 0u, "recording.bsr written");
+    } else {
+        test_check(bytes == 0u, "no recording written (refused)");
+    }
     test_puts("interrupts ");
     test_put_u32(g_interrupts);
     test_puts(", hash ");
@@ -326,13 +416,22 @@ static void write_recording(void)
  * recording ends at the crash (a crash dump). */
 void bs_mmio_trap_fatal(uint32_t pc, uint32_t reason)
 {
+#ifdef BS_TEST_FLIGHT
+    bs_flight_stop();
+#else
     bs_record_end();
+#endif
     test_puts("crash at ");
     test_put_hex(pc);
     test_puts(" reason ");
     test_put_u32(reason);
     test_puts("\n");
-    write_recording();
+#ifdef BS_TEST_FLIGHT
+    flight_report();
+    write_recording(bs_flight_saved());
+#else
+    write_recording(1);
+#endif
     test_finish();
     for (;;) {
     }
@@ -341,11 +440,40 @@ void bs_mmio_trap_fatal(uint32_t pc, uint32_t reason)
 int main(void)
 {
     char cmdline[32] = {0};
+#ifdef BS_TEST_FLIGHT
+    struct bs_flight_config cfg;
+#else
     struct bs_record_config cfg;
+#endif
     uint32_t round = 0, i;
 
     test_uart_init();
-    if (semihost_get_cmdline(cmdline, sizeof cmdline) == 0) {
+#ifdef BS_TEST_FLIGHT
+    if (semihost_get_cmdline(cmdline, sizeof cmdline) == 0 && cmdline[1] == '=' &&
+        (cmdline[0] == 'r' || cmdline[0] == 'x' || cmdline[0] == 'z')) {
+        g_reset_mode = (uint32_t)cmdline[0];
+        if (bs_flight_saved()) {
+            /* After the reset: the recording from before it. */
+            test_puts("recovered\n");
+            flight_report();
+            if (g_reset_mode == 'x') {
+                for (i = 0; i < FLIGHT_MMIO; ++i) {
+                    g_mmio_ring[i].value ^= 1u;
+                }
+            } else if (g_reset_mode == 'z') {
+                for (i = 0; i < FLIGHT_STORE; ++i) {
+                    g_store[i] ^= 0x00010000u;
+                }
+            }
+            write_recording(g_reset_mode == 'r');
+            bs_flight_discard();
+            test_check(!bs_flight_saved(), "discarded");
+            test_finish();
+        }
+        cmdline[0] = 's';
+    }
+#endif
+    if (cmdline[0] != 0 || semihost_get_cmdline(cmdline, sizeof cmdline) == 0) {
         /* "s=", "c=" or "a=<seed>", then optionally ":n=<interrupts>" */
         if ((cmdline[0] == 's' || cmdline[0] == 'c' || cmdline[0] == 'a') && cmdline[1] == '=') {
             uint32_t seed = 0;
@@ -392,6 +520,38 @@ int main(void)
     cfg.ram_end = &_ebss;
     cfg.stack_top = &_estack;
     cfg.stack_bottom = (const void *)((uintptr_t)&_estack - 8192u); /* the stack area */
+#ifdef BS_TEST_FLIGHT
+    cfg.mmio_ring = g_mmio_ring;
+    cfg.mmio_ring_count = FLIGHT_MMIO;
+    cfg.irq_ring = g_irq_ring;
+    cfg.irq_ring_count = FLIGHT_IRQS;
+    cfg.store = g_store;
+    cfg.store_words = FLIGHT_STORE;
+    __asm__ volatile("cpsie i" ::: "memory");
+    if (bs_flight_start(&cfg) != 0) {
+        test_check(0, "flight recorder started");
+        test_finish();
+    }
+    /* ---- recorded, the last stretch kept ---- */
+    while (g_interrupts < g_target) {
+        round_of_work(round++);
+        if ((round & 3u) == 0u) {
+            checkpoint();
+        }
+    }
+    bs_flight_stop();
+    /* ---- not recorded ---- */
+    REG32(SYST_CSR) = 0u;
+    flight_report();
+    if (g_reset_mode != 0u && bs_flight_saved()) {
+        reset_core();
+    }
+    /* Without a recording (the events of one segment overflowed a ring),
+     * nothing may come out. */
+    write_recording(bs_flight_saved());
+    test_finish();
+    return 0;
+#else
     cfg.log = g_log;
     cfg.log_capacity = sizeof g_log / sizeof g_log[0];
     cfg.ram_buffer = g_ram;
@@ -412,7 +572,8 @@ int main(void)
     /* ---- not recorded ---- */
 
     REG32(SYST_CSR) = 0u;
-    write_recording();
+    write_recording(1);
     test_finish();
     return 0;
+#endif
 }

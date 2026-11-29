@@ -42,6 +42,8 @@ QEMU_SNAP  := $(BUILD)/qemu-mps2-an386/snapshot_test.elf
 QEMU_REPLAY := $(BUILD)/qemu-mps2-an386/replay_test.elf
 QEMU_REPLAY_IRQ := $(BUILD)/qemu-mps2-an386/replay_irq_test.elf
 QEMU_REPLAY_IRQ_FP := $(BUILD)/qemu-mps2-an386/replay_irq_test_fp.elf
+QEMU_FLIGHT := $(BUILD)/qemu-mps2-an386/replay_irq_test_flight.elf
+QEMU_FLIGHT_FP := $(BUILD)/qemu-mps2-an386/replay_irq_test_flight_fp.elf
 QEMU_FP_PROBE := $(BUILD)/qemu-mps2-an386/fp_probe_test.elf
 QEMU_REPLAY_DMA := $(BUILD)/qemu-mps2-an386/replay_dma_test.elf
 QEMU_DEMO := $(BUILD)/qemu-mps2-an386/demo_overrun.elf
@@ -69,7 +71,7 @@ CLANG_FLAGS := --target=arm-none-eabi -mthumb -mcpu=cortex-m4 -mfloat-abi=soft \
                -ffunction-sections -fdata-sections
 
 .PHONY: all clean qemu-test cc-test irq-test snapshot-test replay-test replay-irq-test replay-irq-fp-test fp-probe-test replay-dma-test gdb-test why-test
-all: $(QEMU_ELF) $(QEMU_TRAP) $(CMP_MPU) $(QEMU_IRQ) $(QEMU_IRQ0) $(QEMU_SNAP) $(QEMU_REPLAY) $(QEMU_REPLAY_IRQ) $(QEMU_REPLAY_IRQ_FP) $(QEMU_FP_PROBE) $(QEMU_REPLAY_DMA) $(QEMU_DEMO) $(QEMU_DEMO_STACK) $(QEMU_DEMO_RACE) $(NUCLEO_ELF) $(NUCLEO_ELF:.elf=.bin) $(NUCLEO_ELF:.elf=.hex) \
+all: $(QEMU_ELF) $(QEMU_TRAP) $(CMP_MPU) $(QEMU_IRQ) $(QEMU_IRQ0) $(QEMU_SNAP) $(QEMU_REPLAY) $(QEMU_REPLAY_IRQ) $(QEMU_REPLAY_IRQ_FP) $(QEMU_FLIGHT) $(QEMU_FLIGHT_FP) $(QEMU_FP_PROBE) $(QEMU_REPLAY_DMA) $(QEMU_DEMO) $(QEMU_DEMO_STACK) $(QEMU_DEMO_RACE) $(NUCLEO_ELF) $(NUCLEO_ELF:.elf=.bin) $(NUCLEO_ELF:.elf=.hex) \
      $(NUCLEO_TRAP) $(NUCLEO_TRAP:.elf=.bin) $(NUCLEO_EXCL) $(NUCLEO_EXCL:.elf=.bin) \
      $(NUCLEO_REC) $(NUCLEO_REC:.elf=.bin) $(NUCLEO_REC_IRQ) $(NUCLEO_REC_IRQ:.elf=.bin) \
      $(NUCLEO_REC_IRQ_FP) $(NUCLEO_REC_IRQ_FP:.elf=.bin) $(NUCLEO_REC_DMA) $(NUCLEO_REC_DMA:.elf=.bin)
@@ -108,13 +110,14 @@ $(QEMU_IRQ0): $(QEMU_DIR)/irq_position_test.c $(COMMON_SRC) $(ROOT)/recorder/src
 	    -Wl,-Map=$(@:.elf=.map) -o $@ $(QEMU_DIR)/irq_position_test.c \
 	    $(COMMON_SRC) $(ROOT)/recorder/src/irq_record.c -lgcc
 
-$(QEMU_SNAP): $(QEMU_DIR)/snapshot_test.c $(COMMON_SRC) $(ROOT)/recorder/src/snapshot.c $(ROOT)/recorder/include/backstep_snapshot.h $(QEMU_DIR)/link.ld common/qemu_test.h common/semihost.h
+$(QEMU_SNAP): $(QEMU_DIR)/snapshot_test.c $(COMMON_SRC) $(ROOT)/recorder/src/snapshot.c $(ROOT)/recorder/src/snapshot_resume.c $(ROOT)/recorder/include/backstep_snapshot.h $(QEMU_DIR)/link.ld common/qemu_test.h common/semihost.h
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(LDFLAGS) -T $(QEMU_DIR)/link.ld \
 	    -Wl,-Map=$(@:.elf=.map) -o $@ $(QEMU_DIR)/snapshot_test.c \
-	    $(COMMON_SRC) $(ROOT)/recorder/src/snapshot.c -lgcc
+	    $(COMMON_SRC) $(ROOT)/recorder/src/snapshot.c $(ROOT)/recorder/src/snapshot_resume.c -lgcc
 
-RECORD_SRC := $(ROOT)/recorder/src/record.c $(ROOT)/recorder/src/snapshot.c $(ROOT)/recorder/src/irq_record.c $(TRAP_SRC)
+RECORD_SRC := $(ROOT)/recorder/src/record.c $(ROOT)/recorder/src/record_dma.c $(ROOT)/recorder/src/snapshot.c $(ROOT)/recorder/src/irq_record.c $(TRAP_SRC) \
+              $(ROOT)/recorder/src/flight.c $(ROOT)/recorder/src/bs_pack.c
 $(QEMU_REPLAY): $(QEMU_DIR)/replay_test.c $(COMMON_SRC) $(RECORD_SRC) $(ROOT)/recorder/include/backstep_record.h $(ROOT)/recorder/include/backstep_snapshot.h $(QEMU_DIR)/link.ld common/qemu_test.h common/semihost.h
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -I $(ROOT)/recorder/src $(LDFLAGS) -T $(QEMU_DIR)/link.ld \
@@ -130,6 +133,20 @@ $(QEMU_REPLAY_IRQ): $(QEMU_DIR)/replay_irq_test.c $(COMMON_SRC) $(RECORD_SRC) $(
 $(QEMU_REPLAY_IRQ_FP): $(QEMU_DIR)/replay_irq_test.c $(COMMON_SRC) $(RECORD_SRC) $(ROOT)/recorder/include/backstep_record.h $(ROOT)/recorder/include/backstep_irq.h $(QEMU_DIR)/link.ld common/qemu_test.h common/semihost.h
 	@mkdir -p $(@D)
 	$(CC) $(filter-out $(ARCHFLAGS),$(CFLAGS)) $(FPUFLAGS) -DBS_TEST_FPU -I $(ROOT)/recorder/src \
+	    $(filter-out $(ARCHFLAGS),$(LDFLAGS)) $(FPUFLAGS) -T $(QEMU_DIR)/link.ld \
+	    -Wl,-Map=$(@:.elf=.map) -o $@ $(QEMU_DIR)/replay_irq_test.c $(COMMON_SRC) $(RECORD_SRC) -lgcc
+	$(SIZE) $@
+
+FLIGHT_DEPS := $(QEMU_DIR)/replay_irq_test.c $(COMMON_SRC) $(RECORD_SRC) $(ROOT)/recorder/include/backstep_flight.h $(ROOT)/recorder/include/backstep_irq.h $(ROOT)/recorder/src/bs_pack.h $(QEMU_DIR)/link.ld common/qemu_test.h common/semihost.h
+$(QEMU_FLIGHT): $(FLIGHT_DEPS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DBS_TEST_FLIGHT -I $(ROOT)/recorder/src $(LDFLAGS) -T $(QEMU_DIR)/link.ld \
+	    -Wl,-Map=$(@:.elf=.map) -o $@ $(QEMU_DIR)/replay_irq_test.c $(COMMON_SRC) $(RECORD_SRC) -lgcc
+	$(SIZE) $@
+
+$(QEMU_FLIGHT_FP): $(FLIGHT_DEPS)
+	@mkdir -p $(@D)
+	$(CC) $(filter-out $(ARCHFLAGS),$(CFLAGS)) $(FPUFLAGS) -DBS_TEST_FPU -DBS_TEST_FLIGHT -I $(ROOT)/recorder/src \
 	    $(filter-out $(ARCHFLAGS),$(LDFLAGS)) $(FPUFLAGS) -T $(QEMU_DIR)/link.ld \
 	    -Wl,-Map=$(@:.elf=.map) -o $@ $(QEMU_DIR)/replay_irq_test.c $(COMMON_SRC) $(RECORD_SRC) -lgcc
 	$(SIZE) $@

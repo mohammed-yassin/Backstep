@@ -71,7 +71,9 @@ Correctness tests (all in CI):
 
 - Each trapped read costs a few hundred cycles (exact figure to be
   measured on NUCLEO-F411RE). Acceptable for debugging; field recording
-  (M9) will need to keep the log compact.
+  (M9) will need to keep the log compact. (M9 keeps it in rings of a
+  fixed size and holds the per-load cost within 5% of this one:
+  [ADR 0016](0016-flight-recorder.md).)
 - The application must not use the MPU while recording (a future version
   can share regions).
 - Peripheral accesses inside HardFault and NMI handlers are not captured

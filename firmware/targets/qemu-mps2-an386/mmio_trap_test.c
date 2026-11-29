@@ -429,9 +429,17 @@ static void test_interrupts(uint32_t priority, const char *name)
                   "every main + interrupt load captured");
 }
 
+/* The flight recorder's ring (M9): every 256 loads the ring is full and
+ * the slow path frees all of it again. */
+static uint32_t ring_full(uint32_t loads)
+{
+    (void)loads;
+    return 256u;
+}
+
 static void measure_overhead(void)
 {
-    uint32_t i, t0, t_trap, t_plain;
+    uint32_t i, t0, t_trap, t_plain, t_ring;
     volatile uint32_t sink = 0u;
 
     SYST_RVR = 0x00FFFFFFu;
@@ -453,6 +461,17 @@ static void measure_overhead(void)
         sink += *(volatile uint32_t *)RELOAD_ADDR;
     }
     t_plain = (t0 - SYST_CVR) & 0x00FFFFFFu;
+
+    (void)bs_mmio_trap_enable_ring(g_log, 256u, 256u, ring_full);
+    t0 = SYST_CVR;
+    for (i = 0; i < 1000u; ++i) {
+        sink += *(volatile uint32_t *)RELOAD_ADDR;
+    }
+    t_ring = (t0 - SYST_CVR) & 0x00FFFFFFu;
+    test_check(bs_mmio_trap_stats()->loads == 1000u && bs_mmio_trap_stats()->dropped == 0u &&
+                   g_log[999u & 255u].value == PATTERN,
+               "ring mode: 1000 loads through a 256-event ring, none dropped");
+    bs_mmio_trap_disable();
     SYST_CSR = 0u;
     (void)sink;
 
@@ -465,6 +484,8 @@ static void measure_overhead(void)
     test_put_u32(t_plain);
     test_puts(" => extra_instructions_per_trapped_load=");
     test_put_u32(((t_trap - t_plain) * 40u + 500u) / 1000u);
+    test_puts(" ring=");
+    test_put_u32(((t_ring - t_plain) * 40u + 500u) / 1000u);
     test_puts("\n");
     test_check(t_trap > t_plain, "trapped loads cost more than plain loads");
 }

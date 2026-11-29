@@ -46,6 +46,10 @@ keeps it small enough for a microcontroller's RAM.
   [ADR 0004](adr/0004-interrupt-position.md).
 - Takes starting-state snapshots (`snapshot.c`); see
   [ADR 0005](adr/0005-starting-state.md).
+- Records all the time as a flight recorder (`flight.c`, packing in
+  `bs_pack.c`): checkpoints with packed snapshots, events in rings, the
+  last stretch kept across a reset; see
+  [ADR 0016](adr/0016-flight-recorder.md).
 - Ships the CRC-32 (`bs_crc32`) used for state checksums. The Rust host
   has an identical implementation; tests keep the two in sync.
 
