@@ -22,7 +22,7 @@ Status legend: **Done** (merged, automated criteria met) ·
 | M7 | Real-world STM32 firmware (FPU, DMA, HAL) | Done |
 | M8 | FreeRTOS | Done |
 | M9 | Field flight recorder | Done |
-| M10 | mkdbg interoperability | Planned |
+| M10 | mkdbg interoperability | In progress |
 | M11 | MCP server for AI agents | Planned |
 | M12 | v1.0 hardening and launch | Planned |
 
@@ -291,10 +291,25 @@ It also checks a crash's fault, its cause, and the call that led to it.
 
 ## M10: mkdbg interoperability
 
+**Status: in progress.**
+
 **Acceptance criteria**
 - Read and write mkdbg incident bundles; round-trip tests pass on mkdbg's
   own sample files.
 - Coordination issue opened with the mkdbg maintainer.
+
+**Progress**
+- Part 1 ([ADR 0017](adr/0017-mkdbg-bundles.md), [guide](MKDBG.md)):
+  - `backstep mkdbg show` reads a bundle as mkdbg's own readers do: the
+    probe's crash summary, the timeline, the triage verdicts.
+  - `backstep mkdbg attach` adds a recording as a `backstep` member and
+    keeps mkdbg's bytes unchanged.
+  - Round trips pass on mkdbg's own sample bundle, and on a crash report
+    written as mkdbg's tests write one.
+- Next: crash bundles in mkdbg's format written from Backstep crash
+  recordings, and checking a bundle's crash dump against the replay.
+- The coordination issue is pending: opening it is a post on mkdbg's
+  repository, for this project's maintainer to approve.
 
 ## M11: MCP server for AI agents
 

@@ -2,3 +2,5 @@
 *.bsr binary
 *.elf binary
 *.gif binary
+# mkdbg's own files, kept byte for byte (the round-trip tests compare bytes).
+host/crates/backstep-mkdbg/tests/fixtures/mkdbg/* -text

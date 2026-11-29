@@ -68,6 +68,7 @@ dependencies = [
  "backstep-core",
  "backstep-emu",
  "backstep-gdb",
+ "backstep-mkdbg",
  "backstep-query",
  "backstep-replay",
  "clap",
@@ -90,6 +91,10 @@ dependencies = [
  "backstep-query",
  "backstep-replay",
 ]
+
+[[package]]
+name = "backstep-mkdbg"
+version = "0.1.0"
 
 [[package]]
 name = "backstep-query"

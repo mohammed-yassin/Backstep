@@ -16,6 +16,7 @@ path = "src/main.rs"
 backstep-core = { path = "../backstep-core" }
 backstep-emu = { path = "../backstep-emu" }
 backstep-gdb = { path = "../backstep-gdb" }
+backstep-mkdbg = { path = "../backstep-mkdbg" }
 backstep-query = { path = "../backstep-query" }
 serde_json = "1"
 backstep-replay = { path = "../backstep-replay" }

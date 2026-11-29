@@ -11,6 +11,8 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 
+mod mkdbg;
+
 /// Record and replay microcontroller firmware, including stepping backwards.
 #[derive(Debug, Parser)]
 #[command(name = "backstep", version, about, long_about = None)]
@@ -124,6 +126,38 @@ enum Command {
         /// Give up checking the recording after this many instructions.
         #[arg(long, default_value_t = 100_000_000)]
         max_instructions: u64,
+    },
+    /// mkdbg incident bundles (<https://github.com/JialongWang1201/mkdbg>):
+    /// read one as mkdbg does, or add a Backstep recording to one.
+    Mkdbg {
+        #[command(subcommand)]
+        action: MkdbgAction,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum MkdbgAction {
+    /// What mkdbg reads in a bundle (the probe's crash summary, the
+    /// timeline, the triage verdicts) and the Backstep recording it names,
+    /// checked against the file.
+    ///
+    /// Exit status: 0 fine, 1 the attached recording is missing or not the
+    /// one described, 2 not a bundle mkdbg reads.
+    Show {
+        /// The bundle (bundle.json), or an mkdbg incident directory.
+        bundle: PathBuf,
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Add a recording to a bundle: copied into `backstep/` next to it and
+    /// described in the bundle's `backstep` member. Nothing mkdbg wrote
+    /// changes; attaching again replaces the member.
+    Attach {
+        /// The bundle (bundle.json), or an mkdbg incident directory.
+        bundle: PathBuf,
+        /// Recording file (.bsr).
+        recording: PathBuf,
     },
 }
 
@@ -611,6 +645,11 @@ fn main() -> ExitCode {
             json,
             max_instructions,
         } => timeline(&elf, &recording, json, max_instructions).unwrap_or_else(|code| code),
+        Command::Mkdbg { action } => match action {
+            MkdbgAction::Show { bundle, json } => mkdbg::show(&bundle, json),
+            MkdbgAction::Attach { bundle, recording } => mkdbg::attach(&bundle, &recording),
+        }
+        .unwrap_or_else(|code| code),
     }
 }
 
