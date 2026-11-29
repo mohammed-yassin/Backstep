@@ -24,7 +24,7 @@ Status legend: **Done** (merged, automated criteria met) ·
 | M9 | Field flight recorder | Done |
 | M10 | mkdbg interoperability | Done, except the coordination issue (pending approval) |
 | M11 | MCP server for AI agents | Done |
-| M12 | v1.0 hardening and launch | Planned |
+| M12 | v1.0 hardening and launch | In progress |
 
 ---
 
@@ -351,9 +351,20 @@ It also checks a crash's fault, its cause, and the call that led to it.
 
 ## M12: v1.0 hardening and launch
 
+**Status: in progress.**
+
 **Acceptance criteria**
 - A new user reaches their first replay in 5 minutes or less following
   only the README.
 - Fuzz testing of the recording parser; signed releases; docs site.
 - A second board supported (for example nRF52840), given a volunteer
   with hardware.
+
+**Progress**
+- Part 1, fuzz testing ([ADR 0019](adr/0019-v1-hardening.md)):
+  `backstep-fuzz` fuzzes the recording parser, the replay engine on
+  recordings that parse, the serial text form, mkdbg bundles and MCP
+  requests. Mutants are re-signed to get past the checksums, and each
+  target checks a property, not only for panics. It runs in `cargo test`
+  on every platform, and for 5 minutes with overflow checks in
+  `scripts/ci.sh` and Linux CI.

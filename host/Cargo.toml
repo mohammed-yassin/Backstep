@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/backstep-core", "crates/backstep-cli", "crates/backstep-emu", "crates/backstep-gdb", "crates/backstep-query", "crates/backstep-replay", "crates/backstep-mkdbg", "crates/backstep-mcp"]
+members = ["crates/backstep-core", "crates/backstep-cli", "crates/backstep-emu", "crates/backstep-gdb", "crates/backstep-query", "crates/backstep-replay", "crates/backstep-mkdbg", "crates/backstep-mcp", "crates/backstep-fuzz"]
 
 [workspace.package]
 version = "0.1.0"
@@ -22,3 +22,10 @@ module_name_repetitions = "allow"
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# Fuzzing (backstep-fuzz): optimised, with overflow checks and debug
+# assertions, so that an arithmetic overflow is a failure, not a wrap.
+[profile.fuzz]
+inherits = "release"
+overflow-checks = true
+debug-assertions = true

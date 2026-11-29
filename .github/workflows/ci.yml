@@ -61,6 +61,20 @@ jobs:
           set -o pipefail
           cargo doc --locked --no-deps 2>&1 | tee ../step.log \
             || { echo "::error title=docs::$(grep -v '^ *Compiling\|^ *Documenting\|^ *Checking' ../step.log | tail -25 | sed 's/\x1b\[[0-9;]*m//g; s/%/%25/g' | awk '{printf "%s%%0A", $0}')"; exit 1; }
+      # Linux only: five minutes, the same as scripts/ci.sh.
+      - name: Fuzz (recordings, replay, serial text, mkdbg bundles, MCP requests)
+        if: matrix.os == 'ubuntu-latest'
+        working-directory: host
+        shell: bash
+        run: |
+          seed=$((16#$(git rev-parse --short=8 HEAD)))
+          cargo run --locked --profile fuzz -p backstep-fuzz -- all --seconds 60 --seed "$seed" --out target/fuzz-failures
+      - uses: actions/upload-artifact@v4
+        if: failure() && matrix.os == 'ubuntu-latest'
+        with:
+          name: fuzz-failures
+          path: host/target/fuzz-failures
+          if-no-files-found: ignore
 
   msrv:
     name: Rust minimum supported version (1.85)
