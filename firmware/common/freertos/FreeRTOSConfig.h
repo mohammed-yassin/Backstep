@@ -32,7 +32,9 @@
 #define configENABLE_BACKWARD_COMPATIBILITY 0
 #define configSUPPORT_STATIC_ALLOCATION 0
 #define configSUPPORT_DYNAMIC_ALLOCATION 1
+#ifndef configTOTAL_HEAP_SIZE
 #define configTOTAL_HEAP_SIZE (48 * 1024)
+#endif
 #define configAPPLICATION_ALLOCATED_HEAP 0
 #define configUSE_IDLE_HOOK 1 /* the idle task sleeps (WFI) */
 #define configUSE_TICK_HOOK 0

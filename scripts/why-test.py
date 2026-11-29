@@ -48,12 +48,12 @@ def marker(file: str, tag: str) -> int:
     return found[0]
 
 
-def record(elf: Path, arg: str, work: Path) -> Path:
+def record(elf: Path, arg: str, work: Path, icount: str = "shift=0") -> Path:
     work.mkdir()
     semi = "enable=on,target=native" + (f",arg={arg}" if arg else "")
     subprocess.run(["timeout", "120", "qemu-system-arm", "-machine", "mps2-an386", "-cpu", "cortex-m4",
                     "-nographic", "-monitor", "none", "-serial", "null", "-semihosting-config", semi,
-                    "-icount", "shift=0", "-kernel", str(elf)], cwd=work, check=False)
+                    "-icount", icount, "-kernel", str(elf)], cwd=work, check=False)
     return work / "recording.bsr"
 
 
@@ -61,6 +61,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--backstep", required=True)
     ap.add_argument("--firmware", required=True)
+    ap.add_argument("--rtos-race", help="rtos_race.elf (FreeRTOS, M8): also check a race between tasks")
     args = ap.parse_args()
     backstep = str(Path(args.backstep).resolve())
     fw = Path(args.firmware).resolve()
@@ -172,6 +173,33 @@ def main() -> int:
               and faults[0]["at"]["address"] == 0x1000 and faults[0]["previous"]["line"] == call,
               f"timeline: the crash is a HardFault (INVSTATE) at the bad call target 0x1000, after the call "
               f"through the corrupted pointer (line {call})", json.dumps(faults))
+
+        # A race between two FreeRTOS tasks (M8).
+        if args.rtos_race:
+            elf = Path(args.rtos_race).resolve()
+            rec = record(elf, "", work / "rtos_race", icount="shift=0,sleep=off")
+            w = why(elf, rec, "g_events")
+            lines = {t: marker("rtos_race.c", t) for t in ("RTOS-RACE-READ", "RTOS-RACE-STORE")}
+            lost = w["lost_updates"]
+            ok = len(lost) >= 1
+            if ok:
+                l = lost[0]
+                reader = l["read"]["context"]
+                ok = (reader["kind"] == "task" and reader["name"].startswith("counter")
+                      and l["read"]["at"]["line"] == lines["RTOS-RACE-READ"]
+                      and l["write"]["at"]["line"] == lines["RTOS-RACE-STORE"]
+                      and l["write"]["context"] == reader
+                      and all(x["context"]["kind"] == "task" and x["context"]["name"] != reader["name"]
+                              and x["at"]["line"] == lines["RTOS-RACE-STORE"] for x in l["lost"]))
+            check(ok, f"rtos race: a lost update between tasks: one task reads (line {lines['RTOS-RACE-READ']}), "
+                  f"the other's writes are overwritten by its stale store (line {lines['RTOS-RACE-STORE']})",
+                  json.dumps(lost[0] if lost else w)[:600])
+            tasks = {x["context"].get("name") for x in w["writes"]}
+            check(tasks == {"counter A", "counter B"}, "rtos race: the writes are attributed to the two tasks",
+                  str(tasks))
+            human = run("why", str(elf), str(rec), "g_events").stdout
+            check("write by task counter" in human and "lost update" in human,
+                  "rtos race: the text form names the tasks", human[:300])
 
         # Untouched variables, raw addresses, and errors.
         rec = work / "irq/recording.bsr"

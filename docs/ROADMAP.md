@@ -20,7 +20,7 @@ Status legend: **Done** (merged, automated criteria met) ·
 | M5 | GDB with step-back, v0.1 release | Done (v0.1.0; binaries published when the tag is pushed) |
 | M6 | "Who wrote this?" queries | Done |
 | M7 | Real-world STM32 firmware (FPU, DMA, HAL) | Done |
-| M8 | FreeRTOS | In progress |
+| M8 | FreeRTOS | Done |
 | M9 | Field flight recorder | Planned |
 | M10 | mkdbg interoperability | Planned |
 | M11 | MCP server for AI agents | Planned |
@@ -227,7 +227,9 @@ It also checks a crash's fault, its cause, and the call that led to it.
 
 ## M8: FreeRTOS
 
-**Status: in progress.**
+**Status: done** (the board check is queued in
+[HARDWARE_VERIFICATION.md](HARDWARE_VERIFICATION.md)). Guide:
+[FREERTOS.md](FREERTOS.md).
 
 - Part 1: FreeRTOS firmware records and replays exactly, recorded from
   inside a task ([ADR 0015](adr/0015-freertos.md)); a QEMU demo with four
@@ -235,8 +237,10 @@ It also checks a crash's fault, its cause, and the call that led to it.
 - Part 2: GDB threads: `info threads` lists the tasks with their
   states; a waiting task shows the registers it resumes with
   (`scripts/gdb-rtos-test.py`).
-- Next: a race-condition example traced to its cause between tasks
-  (`backstep why`), and the NUCLEO-F411RE check (20 of 20 runs).
+- Part 3: `backstep why` names tasks and finds a race between two tasks
+  (`rtos_race.c`); the NUCLEO-F411RE image records 20 runs from a task
+  (`scripts/hil/m8_nucleo_f411re.py`; 20 of 20 replay on QEMU's
+  STM32F405).
 
 **Acceptance criteria**
 - A demo with 4 tasks, queues and an interrupt replays exactly

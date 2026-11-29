@@ -30,8 +30,8 @@ is about that position instead (positions are what GDB's
 It reports:
 
 - **The last write:** the instruction, its source line and function, and
-  whether the main code or which interrupt handler ran it. It also gives
-  the value before and after the write.
+  whether the main code, which FreeRTOS task or which interrupt handler
+  ran it. It also gives the value before and after the write.
 - **Every write before it** (in the JSON output) and the number of
   reads.
 - **Stack overflow:** a write through the stack pointer is flagged. For a

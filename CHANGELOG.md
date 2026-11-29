@@ -93,6 +93,12 @@ its format version, and the tools say when they cannot read it).
 - `DebugInfo::member()`: offsets of members inside a named type (from
   DWARF), for reading a kernel's structures.
 
+- `backstep why` names the FreeRTOS task of each access (`task logger`,
+  JSON `{"kind": "task", ...}`) and finds lost updates between tasks;
+  example `rtos_race.c` ([guide](docs/FREERTOS.md)).
+- The NUCLEO-F411RE FreeRTOS check: `record_rtos_hw.bin` and
+  `scripts/hil/m8_nucleo_f411re.py`, 20 runs recorded from a task.
+
 ### Fixed
 
 - The recorder gave an interrupt whose stub was preempted at its first
@@ -101,6 +107,9 @@ its format version, and the tools say when they cannot read it).
   recordings are still not replayable (ADR 0009 lists the case).
 
 ### Changed
+
+- `bs_record_end()` restores the caller's PRIMASK on return (it left
+  interrupts masked).
 
 - Recording format version 4: a `DMAR` chunk lists the DMA buffers, whose
   bytes count as zeros in the end RAM checksum. Version 3 is still read.

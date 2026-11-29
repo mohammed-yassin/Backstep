@@ -30,8 +30,15 @@ pub use debug::{DebugInfo, Location, LookupError, Variable};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Context {
-    /// Thread mode: the main code (or an RTOS task).
+    /// Thread mode: the main code (or an RTOS task, without FreeRTOS).
     Thread,
+    /// Thread mode under FreeRTOS: the task running (M8).
+    Task {
+        /// Its TCB's address.
+        tcb: u32,
+        /// `pcTaskName`.
+        name: String,
+    },
     /// An exception handler, by exception number.
     Handler {
         /// Exception number (IPSR).
@@ -57,6 +64,7 @@ impl std::fmt::Display for Context {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Context::Thread => f.write_str("main code (thread mode)"),
+            Context::Task { name, .. } => write!(f, "task {name}"),
             Context::Handler { name, .. } => write!(f, "{name} handler"),
         }
     }
@@ -168,15 +176,30 @@ pub fn accesses(
     };
     t.seek(0)?;
     t.add_watchpoint(w);
+    let rtos = freertos::FreeRtos::find(debug);
     let mut out = Vec::new();
     let mut value = value_of(t, v);
     while t.position() < upto {
         let pc = t.cpu().r[15];
         let sp = t.cpu().r[13];
-        let context = Context::of(t.cpu());
+        let mut context = Context::of(t.cpu());
+        // Under FreeRTOS, thread mode is the running task.
+        let task = match (&context, &rtos) {
+            (Context::Thread, Some(r)) => Some(r.current(&|a| t.cpu().memory.peek(a, 4))),
+            _ => None,
+        };
         let position = t.position();
         match t.step()? {
             Stop::Watch(hit) => {
+                if let (Some(tcb), Some(r)) = (task, &rtos) {
+                    if tcb != 0 {
+                        // (A task's name does not change: read it now.)
+                        context = Context::Task {
+                            tcb,
+                            name: r.task_name(tcb, &|a| t.cpu().memory.peek(a, 4)),
+                        };
+                    }
+                }
                 let after = value_of(t, v);
                 out.push(Access {
                     position,

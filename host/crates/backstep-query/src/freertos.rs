@@ -146,6 +146,11 @@ impl FreeRtos {
         self.number_offset.and_then(|o| read(tcb + o)).unwrap_or(0)
     }
 
+    /// The name of the task whose TCB is `tcb`.
+    pub fn task_name(&self, tcb: u32, read: &dyn Fn(u32) -> Option<u32>) -> String {
+        self.name(tcb, read)
+    }
+
     fn name(&self, tcb: u32, read: &dyn Fn(u32) -> Option<u32>) -> String {
         let mut bytes = Vec::new();
         for i in 0..self.name_len.div_ceil(4) {
