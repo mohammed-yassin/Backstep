@@ -100,11 +100,14 @@ def main() -> int:
     ]
     failures = 0
     # The stubs' assembly must zero exactly what the macros (and replay) say.
-    irq_stub = (ROOT / "recorder/include/backstep_irq.h").read_text().count('"stmdb r3!, {r0-r2, r12}')
+    irq_h = (ROOT / "recorder/include/backstep_irq.h").read_text()
+    stubs = {m: irq_h.split(f"#define {m}(", 1)[1].split("#define", 1)[0].split("#ifdef", 1)[0]
+             for m in ("BS_IRQ_STUB", "BS_IRQ_DISPATCH")}
     trap_stub = int(re.search(r'"sub r1, r0, #(\d+)', (ROOT / "recorder/src/mpu_trap.c").read_text()).group(1))
     replay = int(re.search(r"const TRAP_STACK_BYTES: u32 = (\d+);",
                            (ROOT / "host/crates/backstep-replay/src/replay.rs").read_text()).group(1))
-    for name, zeroed, limit in (("interrupt stub zeroes", 16 * irq_stub, checks[1][3]),
+    for name, zeroed, limit in (*((f"interrupt stub {m} zeroes", 16 * body.count('"stmdb r3!, {r0-r2, r12}'),
+                                   checks[1][3]) for m, body in stubs.items()),
                                 ("MPU-trap stub zeroes", trap_stub + TRAP_STUB_BYTES, checks[0][3]),
                                 ("replay's TRAP_STACK_BYTES", replay, checks[0][3])):
         ok = zeroed == limit

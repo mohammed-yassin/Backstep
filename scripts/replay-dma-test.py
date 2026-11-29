@@ -188,9 +188,12 @@ def dma_events(data: bytes) -> list[int]:
     return [i for i in range(n) if base <= struct.unpack_from("<I", mmio, 8 + 16 * i)[0] < base + size]
 
 
-def replay(backstep: str, elf: Path, rec: Path) -> subprocess.CompletedProcess:
-    return subprocess.run([backstep, "replay", str(elf), str(rec)], capture_output=True, text=True,
-                          timeout=600)
+def replay(backstep: str, elf: Path, rec: Path, limit: int = 400_000_000) -> subprocess.CompletedProcess:
+    # A run lasts until the "DMA" has written 40 times, which takes longer
+    # on a slower machine: at most POLLS polls of about 12,000
+    # instructions, more than replay's default limit of 100 million.
+    return subprocess.run([backstep, "replay", str(elf), str(rec), "--max-instructions", str(limit)],
+                          capture_output=True, text=True, timeout=600)
 
 
 def main() -> int:
@@ -263,7 +266,7 @@ def main() -> int:
         parts = [p for p in chunks(data) if p[0] != b"DMAR"]
         bad = Path(tmp) / "no-dmar.bsr"
         bad.write_bytes(signed(3, parts))
-        r = replay(backstep, elf, bad)
+        r = replay(backstep, elf, bad, limit=100_000_000)
         ok = r.returncode == 1
         failures += not ok
         print(f"{'PASS' if ok else 'FAIL'} without its DMA buffer list the recording does not replay "

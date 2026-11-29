@@ -19,7 +19,7 @@ Status legend: **Done** (merged, automated criteria met) ·
 | M4 | Interrupts and faults | Done (hardware check pending) |
 | M5 | GDB with step-back, v0.1 release | Done (v0.1.0; binaries published when the tag is pushed) |
 | M6 | "Who wrote this?" queries | Done |
-| M7 | Real-world STM32 firmware (FPU, DMA, HAL) | In progress |
+| M7 | Real-world STM32 firmware (FPU, DMA, HAL) | Done |
 | M8 | FreeRTOS | Planned |
 | M9 | Field flight recorder | Planned |
 | M10 | mkdbg interoperability | Planned |
@@ -195,7 +195,8 @@ It also checks a crash's fault, its cause, and the call that led to it.
 
 ## M7: Real-world STM32 firmware
 
-**Status: in progress.**
+**Status: done** (the board checks are queued in
+[HARDWARE_VERIFICATION.md](HARDWARE_VERIFICATION.md)).
 
 - Part 1: the floating-point unit in the emulator, checked against QEMU
   on 1,000,000 floating-point instructions in CI
@@ -212,7 +213,12 @@ It also checks a crash's fault, its cause, and the call that led to it.
   a DMA controller writes replays exactly. CI plays a DMA controller
   through QEMU's GDB stub; the board check uses DMA2
   (`scripts/hil/m7_dma_nucleo_f411re.py`, pending on the board).
-- Next: STM32 HAL and STM32CubeIDE projects.
+- Part 6: STM32 HAL and STM32CubeIDE projects
+  ([ADR 0014](adr/0014-stm32-hal-and-cubeide.md), [guide](CUBEIDE.md)):
+  six lines of setup. A CubeMX-style example using the HAL is built with
+  ST's HAL as CubeIDE builds it (Debug and Release) and its recordings
+  replay exactly on QEMU's STM32F405; the board check is
+  `scripts/hil/m7_cube_nucleo_f411re.py`.
 
 **Acceptance criteria**
 - Floating-point unit: 1,000,000 differential tests against QEMU pass.

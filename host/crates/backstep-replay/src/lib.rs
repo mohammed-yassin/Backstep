@@ -19,6 +19,7 @@
 pub mod recording;
 pub mod replay;
 pub mod target;
+pub mod text;
 pub mod timeline;
 
 pub use recording::{parse, FormatError, Recording};

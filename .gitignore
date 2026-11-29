@@ -2,6 +2,7 @@
 /host/target/
 /firmware/build/
 /recorder/build/
+/examples/*/build/
 
 # Editors and OS files
 .vscode/

@@ -13,6 +13,7 @@ Each entry has a script that prints a report block to paste below.
 | M2 | Exclusive monitor: LDREX/STREX and CLREX behave as required; measure STREX to another address, of another size, after a plain store and after an exception | `scripts/hil/m2_nucleo_f411re.py` | Pending |
 | M3 | Record polling code reading real STM32F411 registers, send the recording over the UART, replay it on the PC: every load reproduced, end registers and RAM checksum equal | `scripts/hil/m3_nucleo_f411re.py` | Pending |
 | M4 | Nested interrupts from 3 sources (SysTick, TIM3, TIM4) at random rates recorded on the board: 20 of 20 runs replay exactly on the PC, plus a run ended by a HardFault | `scripts/hil/m4_nucleo_f411re.py` | Pending |
+| M7 | The STM32CubeIDE HAL example (Debug and Release builds), with Backstep's six setup lines: 5 of 5 runs replay exactly, each interrupted by SysTick and TIM2 | `scripts/hil/m7_cube_nucleo_f411re.py` | Pending |
 | M7 | DMA: 10 runs of 16 DMA2 memory-to-memory transfers into a registered buffer, read while and after each transfer and from SysTick interrupts, replay exactly | `scripts/hil/m7_dma_nucleo_f411re.py` | Pending |
 | M7 | Floating point on the STM32F411's FPU gives the emulator's results and FPSCR flags (1,600 cases), including the 10 behaviours where the emulator follows QEMU; 20 hard-float recordings with FP work in the main code and handlers replay exactly, plus a crash run | `scripts/hil/m7_nucleo_f411re.py` | Pending |
 
@@ -198,5 +199,29 @@ GDB stub (`make -C firmware replay-dma-test`), and runs this image on
 QEMU's netduinoplus2, which has no DMA model, so its transfers never
 complete there (`scripts/qemu-nucleo-irq-smoke.py --dma`). This check
 depends on the M1 and M4 checks passing.
+
+**Report:** _not run yet_
+
+## M7: the STM32CubeIDE HAL example on NUCLEO-F411RE
+
+1. `scripts/fetch-stm32cube.sh`, then
+   `make -C examples/stm32cubeide-nucleo-f411re` and
+   `(cd host && cargo build --release)`. Or import the example's sources
+   into STM32CubeIDE as [docs/CUBEIDE.md](CUBEIDE.md) describes and build
+   there.
+2. Copy `examples/stm32cubeide-nucleo-f411re/build/Debug/example.bin` onto
+   the `NODE_F411RE` drive.
+3. `python3 scripts/hil/m7_cube_nucleo_f411re.py <serial-port>`
+4. Press RESET when asked. The program records 5 runs of HAL code
+   (HAL_Delay, TIM2 interrupts with an FP callback, GPIO, USART2 with
+   interrupt reception armed). It sends each, and the script replays
+   them. Every run must replay exactly and be interrupted by SysTick and
+   TIM2. Paste the report block here.
+5. The same with `build/Release/example.bin` and `--release`.
+
+What this adds to CI's run on QEMU ([ADR 0014](adr/0014-stm32-hal-and-cubeide.md)):
+the real RCC, GPIO and timer. QEMU does not model the RCC (the example
+keeps the reset clock, HSI 16 MHz, there) or the GPIO. This check depends
+on the M4 check passing.
 
 **Report:** _not run yet_

@@ -61,6 +61,22 @@ its format version, and the tools say when they cannot read it).
   QEMU's GDB stub; `record_dma_hw.bin` and
   `scripts/hil/m7_dma_nucleo_f411re.py` use DMA2 on the NUCLEO-F411RE.
 
+- STM32CubeIDE projects: `backstep_cube.h` (`bs_cube_record_start()`,
+  `bs_cube_record_stop()`, `bs_cube_send_uart()`) configures the recorder
+  from the CubeIDE linker symbols. It also routes MemManage, HardFault,
+  SysTick and every device interrupt through a RAM copy of the vector
+  table, so the generated handlers stay as they are. `backstep_hal.h`
+  makes the HAL's `ATOMIC_` macros recordable. Six lines of setup in all
+  ([guide](docs/CUBEIDE.md), [ADR 0014](docs/adr/0014-stm32-hal-and-cubeide.md)).
+- `BS_IRQ_DISPATCH`: one recording stub for every interrupt, branching to
+  the handler a table gives.
+- `examples/stm32cubeide-nucleo-f411re`: a CubeMX-style project using the
+  HAL. CI builds it with ST's HAL (`scripts/fetch-stm32cube.sh`), as
+  CubeIDE does, in Debug and Release, and replays its recordings. The
+  board check is `scripts/hil/m7_cube_nucleo_f411re.py`.
+- `backstep import <capture>`: recordings a board sent as text
+  (`BSREC BEGIN` … `BSREC END`) back into `.bsr` files, each checked.
+
 ### Fixed
 
 - The recorder gave an interrupt whose stub was preempted at its first

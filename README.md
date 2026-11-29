@@ -62,6 +62,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full design.
 | `host/` | Rust workspace: `backstep` CLI and `backstep-core` library |
 | `tools/` | Optional Clang pass for compile-time capture |
 | `firmware/` | Example and test firmware for QEMU and NUCLEO-F411RE |
+| `examples/` | An STM32CubeIDE project (STM32 HAL) with Backstep added |
 | `scripts/` | CI, QEMU and hardware-in-the-loop test scripts |
 | `docs/` | Roadmap, architecture, testing strategy, design decisions |
 
@@ -135,6 +136,13 @@ gdb-multiarch firmware/build/qemu-mps2-an386/replay_test.elf \
 (gdb) continue
 (gdb) reverse-continue
 ```
+
+### Your own STM32CubeIDE project
+
+Six lines add Backstep to a project CubeMX generated: one in the linker
+script, one in the HAL configuration, and the include, start, stop and
+send in `main.c`. Guide: [docs/CUBEIDE.md](docs/CUBEIDE.md); a complete
+example: [`examples/stm32cubeide-nucleo-f411re`](examples/stm32cubeide-nucleo-f411re).
 
 ### Supported hardware
 

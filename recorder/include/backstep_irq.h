@@ -127,6 +127,49 @@ void bs_irq_record(const uint32_t *callee, const uint32_t *frame,
                          "b " #handler "\n\t");                              \
     }
 
+/*
+ * The same stub for every interrupt at once (M7, used by backstep_cube.h):
+ * after recording, it branches to table[IPSR], the handler the vector
+ * table had for the exception being entered. The handler starts with r3
+ * and the APSR flags zero, r12 holding its own address.
+ */
+#define BS_IRQ_DISPATCH(stub, table)                                         \
+    __attribute__((naked)) void stub(void)                                   \
+    {                                                                        \
+        __asm__ volatile("cpsid i\n\t"                                       \
+                         "push {r4-r11, lr}\n\t"                             \
+                         "sub sp, #4\n\t"                                    \
+                         "add r0, sp, #4\n\t"                                \
+                         "add r1, sp, #40\n\t"                               \
+                         "mrs r2, ipsr\n\t"                                  \
+                         "movw r3, #:lower16:" #stub "\n\t"                  \
+                         "movt r3, #:upper16:" #stub "\n\t"                  \
+                         "bl bs_irq_record\n\t"                              \
+                         "mov r3, sp\n\t"                                    \
+                         "mov.w r0, #0\n\t"                                  \
+                         "mov.w r1, #0\n\t"                                  \
+                         "mov.w r2, #0\n\t"                                  \
+                         "mov.w r12, #0\n\t"                                 \
+                         "stmdb r3!, {r0-r2, r12}\n\t"                       \
+                         "stmdb r3!, {r0-r2, r12}\n\t"                       \
+                         "stmdb r3!, {r0-r2, r12}\n\t"                       \
+                         "stmdb r3!, {r0-r2, r12}\n\t"                       \
+                         "stmdb r3!, {r0-r2, r12}\n\t"                       \
+                         "stmdb r3!, {r0-r2, r12}\n\t"                       \
+                         "stmdb r3!, {r0-r2, r12}\n\t"                       \
+                         "stmdb r3!, {r0-r2, r12}\n\t"                       \
+                         "msr apsr_nzcvqg, r0\n\t"                           \
+                         "add sp, #4\n\t"                                    \
+                         "pop {r4-r11, lr}\n\t"                              \
+                         "mrs r12, ipsr\n\t"                                 \
+                         "movw r3, #:lower16:" #table "\n\t"                 \
+                         "movt r3, #:upper16:" #table "\n\t"                 \
+                         "ldr r12, [r3, r12, lsl #2]\n\t"                    \
+                         "mov.w r3, #0\n\t"                                  \
+                         "cpsie i\n\t"                                       \
+                         "bx r12\n\t");                                      \
+    }
+
 #ifdef __cplusplus
 }
 #endif
