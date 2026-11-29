@@ -109,6 +109,12 @@ its format version, and the tools say when they cannot read it).
     so a stopped recording survives a reset. It is checked by CRCs, and
     written after the restart (`bs_flight_saved()`).
   - [ADR 0016](docs/adr/0016-flight-recorder.md).
+- The flight recorder survives a reset without a stop (a watchdog, the
+  reset pin): events carry the ring's lap, and after the restart
+  `bs_flight_saved()` finds where they end and keeps the recording with an
+  open end. Recording format version 5 marks that (no end state). Replay,
+  `gdb`, `why` and `timeline` run it to the first peripheral load that was
+  not recorded, or to the reset the program requested. `inspect` says so.
 - `scripts/ram-budget.py`: the recorder's RAM from the linker map, against
   a budget.
 - Capture in ring mode: `bs_mmio_trap_enable_ring()` and
@@ -116,6 +122,16 @@ its format version, and the tools say when they cannot read it).
   `bs_irq_record_dropped()`, `bs_record_dma_count()`.
 
 ### Fixed
+
+- The overrun demo's setting (`g_rx.limit`) is 300 instead of 100. The
+  overrunning byte is a letter, and 100 is `'d'`, so a small change in
+  timing could make the overrun write `'d'` back over 100 and go unseen
+  for thousands of interrupts. With a low byte that is not a letter, the
+  first overrun always changes the setting.
+- The race demo's check read its three counters with interrupts enabled.
+  An interrupt between those reads looked like a lost event when none was
+  lost, so the recording could end without a race in it. The counters are
+  now read with interrupts masked.
 
 - The recorder gave an interrupt whose stub was preempted at its first
   instruction several times in a row the read count of the last
@@ -126,8 +142,10 @@ its format version, and the tools say when they cannot read it).
 
 - `bs_record_end()` restores the caller's PRIMASK on return (it left
   interrupts masked).
-- A trapped peripheral load costs 262 instructions instead of 255 (the
-  ring mode shares the fast path).
+- A trapped peripheral load costs 261 instructions instead of 255 (the
+  ring mode and its lap tags share the fast path).
+- Emulator: a write of AIRCR.SYSRESETREQ stops with `Stop::SystemReset`
+  (it was `Stop::Unsupported`).
 - The QEMU linker script has a `.noinit_backstep` (NOLOAD) section
   after `.backstep`, which start-up does not clear. A project that uses
   the flight recorder needs one too (ADR 0016).

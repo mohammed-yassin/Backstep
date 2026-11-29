@@ -42,16 +42,20 @@
 enum { F_R0, F_R1, F_R2, F_R3, F_R12, F_LR, F_PC, F_XPSR };
 
 /* Set by bs_mmio_trap_enable_region(); in .backstep (see BS_STATE). */
-static struct bs_mmio_event *s_log BS_STATE;
-/* Event n goes to s_log[n & s_mask] while s_room is not zero: a plain log
- * has s_mask all ones and s_room its capacity; a ring (M9) its capacity
- * minus one, and s_full() is asked for more room when s_room runs out. */
-static uint32_t s_mask BS_STATE;
-static uint32_t s_room BS_STATE;
-static uint32_t (*s_full)(uint32_t loads) BS_STATE;
+/* Event n goes to log[n & mask] while room is not zero: a plain log has
+ * mask all ones and room its capacity; a ring (M9) its capacity minus
+ * one, and full() is asked for more room when room runs out. One struct:
+ * the capture handler finds it all from one address. */
+static struct {
+    struct bs_mmio_event *log;
+    uint32_t mask;
+    uint32_t shift; /* log2 of the ring's size; 31 for a plain log */
+    uint32_t room;
+    uint32_t (*full)(uint32_t loads);
+    volatile struct bs_mmio_trap_stats stats;
+} s_ring BS_STATE;
 static uint32_t s_region_base BS_STATE;
 static uint32_t s_region_size BS_STATE;
-static volatile struct bs_mmio_trap_stats s_stats BS_STATE;
 /* DMA buffers (bs_mmio_trap_dma_regions): MPU regions 1 and up. */
 static struct bs_dma_region s_dma[BS_DMA_REGIONS_MAX] BS_STATE;
 static uint32_t s_dma_count BS_STATE;
@@ -88,7 +92,7 @@ __attribute__((weak)) void bs_mmio_trap_fatal(uint32_t pc, uint32_t reason)
 
 static void stop_core(uint32_t pc, uint32_t reason)
 {
-    s_stats.unsupported++;
+    s_ring.stats.unsupported++;
     bs_mmio_trap_fatal(pc, reason);
     for (;;) {
         /* bs_mmio_trap_fatal() must not return; never resume if it does. */
@@ -112,30 +116,32 @@ static int in_trap_region(uint32_t addr)
 /* A full ring: the flight recorder frees the oldest part, if it can. */
 static __attribute__((noinline)) uint32_t ring_full(uint32_t n)
 {
-    return s_full != 0 ? s_full(n) : 0u;
+    return s_ring.full != 0 ? s_ring.full(n) : 0u;
 }
 
 static inline void log_load(uint32_t addr, uint32_t value, uint32_t pc, uint32_t size)
 {
-    uint32_t n = s_stats.loads;
-    uint32_t room = s_room;
+    uint32_t n = s_ring.stats.loads;
+    uint32_t room = s_ring.room;
     if (room == 0u) {
         room = ring_full(n);
     }
     if (room != 0u) {
-        struct bs_mmio_event *e = &s_log[n & s_mask];
+        struct bs_mmio_event *e = &s_ring.log[n & s_ring.mask];
+        /* The size and the ring's lap (BS_MMIO_LAP; 0 in a plain log) in
+         * one word, stored last: after a reset, an event with its lap is
+         * complete. */
+        uint32_t last = size | ((n >> s_ring.shift) << 8);
         e->address = addr;
         e->value = value;
         e->pc = pc;
-        e->size = (uint8_t)size;
-        e->reserved[0] = 0u; /* recordings store the whole word */
-        e->reserved[1] = 0u;
-        e->reserved[2] = 0u;
-        s_room = room - 1u;
+        __asm__ volatile("" ::: "memory");
+        __builtin_memcpy(&e->size, &last, sizeof last);
+        s_ring.room = room - 1u;
     } else {
-        s_stats.dropped++;
+        s_ring.stats.dropped++;
     }
-    s_stats.loads = n + 1u;
+    s_ring.stats.loads = n + 1u;
 }
 
 /*
@@ -198,7 +204,7 @@ static __attribute__((noinline)) void handle_multiple(uint32_t *frame, uint32_t 
         if (insn->is_load) {
             log_load(a, values[k], pc, 4u);
         } else {
-            s_stats.stores++;
+            s_ring.stats.stores++;
         }
     }
     /* Writeback before the loaded registers (the decoder rejects
@@ -280,7 +286,7 @@ static int handle(uint32_t *frame, uint32_t *callee)
                                         : (uint32_t)(int32_t)(int16_t)value;
             }
         } else {
-            s_stats.stores++;
+            s_ring.stats.stores++;
         }
 
         /* Writeback happens before the load result, matching the hardware
@@ -385,17 +391,18 @@ int bs_mmio_trap_enable_region(struct bs_mmio_event *log, uint32_t capacity,
     if ((base & (size - 1u)) != 0u) {
         return -1; /* MPU regions must be aligned to their size */
     }
-    s_log = log;
-    s_mask = 0xFFFFFFFFu;
-    s_room = log != 0 ? capacity : 0u;
-    s_full = 0;
+    s_ring.log = log;
+    s_ring.mask = 0xFFFFFFFFu;
+    s_ring.shift = 31u;
+    s_ring.room = log != 0 ? capacity : 0u;
+    s_ring.full = 0;
     s_dma_count = 0u;
     s_region_base = base;
     s_region_size = size;
-    s_stats.loads = 0u;
-    s_stats.stores = 0u;
-    s_stats.dropped = 0u;
-    s_stats.unsupported = 0u;
+    s_ring.stats.loads = 0u;
+    s_ring.stats.stores = 0u;
+    s_ring.stats.dropped = 0u;
+    s_ring.stats.unsupported = 0u;
 
     /* MemManage at the highest configurable priority so it preempts all
      * interrupts that run at a lower (numerically higher) priority. */
@@ -424,14 +431,18 @@ int bs_mmio_trap_enable_ring(struct bs_mmio_event *ring, uint32_t capacity, uint
         bs_mmio_trap_enable(ring, room) != 0) {
         return -1;
     }
-    s_mask = capacity - 1u;
-    s_full = full;
+    s_ring.mask = capacity - 1u;
+    s_ring.shift = 0u;
+    while ((1u << s_ring.shift) != capacity) {
+        s_ring.shift++;
+    }
+    s_ring.full = full;
     return 0;
 }
 
 void bs_mmio_trap_set_room(uint32_t room)
 {
-    s_room = room;
+    s_ring.room = room;
 }
 
 static int valid_region(uint32_t base, uint32_t size)
@@ -492,5 +503,5 @@ void bs_mmio_trap_disable(void)
 
 const volatile struct bs_mmio_trap_stats *bs_mmio_trap_stats(void)
 {
-    return &s_stats;
+    return &s_ring.stats;
 }

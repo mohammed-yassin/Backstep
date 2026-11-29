@@ -36,14 +36,17 @@ WIDTH, HEIGHT, SIZE, PAD = 1000, 600, 15, 14
 BG, FG, PROMPT, NOTE, HILITE = (24, 26, 33), (220, 223, 228), (120, 200, 120), (140, 150, 170), (255, 205, 90)
 
 
-def session(backstep: str, elf: Path, rec: Path) -> list[tuple[str, list[str]]]:
-    """[(command, output lines)] of a real GDB session."""
+def session(backstep: str, elf: Path, rec: Path) -> tuple[str, list[tuple[str, list[str]]]]:
+    """(where GDB stops when it connects, [(command, output lines)]) of a
+    real GDB session."""
     marker = "@@CMD@@"
     args = ["gdb-multiarch", "-batch", "-nx", "-ex", "set pagination off", "-ex", "set confirm off",
             "-ex", f"file {elf}", "-ex", f"target remote | {backstep} gdb --stdio {elf} {rec}"]
     for c, _ in COMMANDS:
         args += ["-ex", f"echo {marker}\\n", "-ex", c]
     out = subprocess.run(args, capture_output=True, text=True, timeout=120).stdout
+    start = next((re.sub(r"\(cfg=[^)]*\)", "(cfg=...)", l.strip()) for l in out.split(marker + "\n")[0].splitlines()
+                  if l.startswith("bs_record_begin")), "")
     parts = out.split(marker + "\n")[1:]
     result = []
     for (c, _), part in zip(COMMANDS, parts):
@@ -52,7 +55,7 @@ def session(backstep: str, elf: Path, rec: Path) -> list[tuple[str, list[str]]]:
         lines = [re.sub(r"\(cpu=cpu@entry=[^)]*\)", "(...)", l) for l in lines]
         lines = [l.replace("targets/qemu-mps2-an386/", "") for l in lines]
         result.append((c, lines))
-    return result
+    return start, result
 
 
 def main() -> int:
@@ -67,7 +70,7 @@ def main() -> int:
         subprocess.run(["qemu-system-arm", "-machine", "mps2-an386", "-cpu", "cortex-m4", "-nographic",
                         "-monitor", "none", "-serial", "null", "-semihosting-config", "enable=on,target=native",
                         "-icount", "shift=0", "-kernel", str(elf)], cwd=tmp, check=True, timeout=60)
-        steps = session(backstep, elf, Path(tmp) / "recording.bsr")
+        start, steps = session(backstep, elf, Path(tmp) / "recording.bsr")
 
     font = ImageFont.truetype(FONT, SIZE)
     line_h = SIZE + 5
@@ -75,7 +78,7 @@ def main() -> int:
     screen: list[tuple[str, tuple[int, int, int]]] = [
         ("$ backstep gdb demo_overrun.elf recording.bsr &", FG),
         ("$ gdb-multiarch demo_overrun.elf -ex 'target remote :3333'", FG),
-        ("bs_record_begin (cfg=...) at ../recorder/src/record.c:134", FG),
+        (start, FG),
     ]
     frames: list[Image.Image] = []
     durations: list[int] = []

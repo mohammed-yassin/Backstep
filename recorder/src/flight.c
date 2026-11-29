@@ -29,17 +29,20 @@ struct segment {
  * makes it valid; a finished recording carries a CRC of all of it. */
 static struct {
     uint32_t magic;
-    uint32_t state;
     struct bs_flight_config cfg;
     uint32_t image_crc;
-    uint32_t first; /* the oldest segment */
-    uint32_t count;
+    uint32_t cfg_crc; /* of the three fields above, from the start */
+    uint32_t state;
+    /* The oldest segment (bits 7-0) and how many (bits 15-8), in one word
+     * so that a reset never finds them half updated. */
+    uint32_t window;
     struct segment seg[BS_FLIGHT_SEGMENTS];
     uint32_t head;   /* the next packed snapshot starts here */
     uint32_t broken; /* the newest segment's events did not all fit */
     struct bs_flight_status status;
     struct bs_cpu_state cpu; /* a checkpoint's registers */
     struct bs_record_end_state end;
+    uint32_t open; /* a reset ended the recording: no end state (ADR 0016) */
     struct bs_fp_state fp_end;
     uint32_t mmio_end;
     uint32_t irq_end;
@@ -62,20 +65,22 @@ static uint32_t span(const void *start, const void *end)
 
 /* Macros, not functions: the ring-full callbacks run on the small stack
  * of an interrupt stub (scripts/check-stack-usage.py, at -O0 too). */
-#define OLDEST (&g_fl.seg[g_fl.first])
-#define NEWEST (&g_fl.seg[(g_fl.first + g_fl.count - 1u) % BS_FLIGHT_SEGMENTS])
+#define FIRST (g_fl.window & 0xFFu)
+#define COUNT (g_fl.window >> 8)
+#define WINDOW(first, count) ((first) | ((count) << 8))
+#define OLDEST (&g_fl.seg[FIRST])
+#define NEWEST (&g_fl.seg[(FIRST + COUNT - 1u) % BS_FLIGHT_SEGMENTS])
 /* Free space in the rings for the events after the oldest segment's
  * snapshot, given the counters now. */
 #define MMIO_ROOM(loads) \
-    (g_fl.count == 0u ? 0u : g_fl.cfg.mmio_ring_count - ((loads) - OLDEST->mmio_start))
+    (COUNT == 0u ? 0u : g_fl.cfg.mmio_ring_count - ((loads) - OLDEST->mmio_start))
 #define IRQ_ROOM(irqs) \
-    (g_fl.count == 0u ? 0u : g_fl.cfg.irq_ring_count - ((irqs) - OLDEST->irq_start))
+    (COUNT == 0u ? 0u : g_fl.cfg.irq_ring_count - ((irqs) - OLDEST->irq_start))
 #define EVICT_OLDEST()                                                       \
     do {                                                                     \
-        g_fl.first = (g_fl.first + 1u) % BS_FLIGHT_SEGMENTS;                 \
-        g_fl.count--;                                                        \
+        g_fl.window = WINDOW((FIRST + 1u) % BS_FLIGHT_SEGMENTS, COUNT - 1u); \
         g_fl.status.evicted++;                                               \
-        g_fl.status.segments = g_fl.count;                                   \
+        g_fl.status.segments = COUNT;                                   \
     } while (0)
 /* The newest segment's events did not all fit: it cannot be replayed. */
 #define OVERFLOW()                                                           \
@@ -89,7 +94,7 @@ static uint32_t span(const void *start, const void *end)
 static void set_rooms(uint32_t loads, uint32_t irqs)
 {
     bs_mmio_trap_set_room(MMIO_ROOM(loads));
-    bs_irq_record_set_room(IRQ_ROOM(irqs), g_fl.count == 0u ? irqs : NEWEST->irq_start);
+    bs_irq_record_set_room(IRQ_ROOM(irqs), COUNT == 0u ? irqs : NEWEST->irq_start);
 }
 
 /* A ring is full: drop the oldest segments until there is room, keeping
@@ -99,7 +104,7 @@ static void set_rooms(uint32_t loads, uint32_t irqs)
 static uint32_t mmio_full(uint32_t loads)
 {
     uint32_t irqs = bs_irq_record_count(), room;
-    while (g_fl.count >= 2u) {
+    while (COUNT >= 2u) {
         EVICT_OLDEST();
         bs_irq_record_set_room(IRQ_ROOM(irqs), NEWEST->irq_start);
         room = MMIO_ROOM(loads);
@@ -114,7 +119,7 @@ static uint32_t mmio_full(uint32_t loads)
 static uint32_t irq_full(uint32_t irqs)
 {
     uint32_t loads = bs_mmio_trap_stats()->loads, room;
-    while (g_fl.count >= 2u) {
+    while (COUNT >= 2u) {
         EVICT_OLDEST();
         bs_mmio_trap_set_room(MMIO_ROOM(loads));
         room = IRQ_ROOM(irqs);
@@ -131,10 +136,10 @@ static uint32_t irq_full(uint32_t irqs)
  * history then goes on from it if this snapshot does not fit). */
 static int store_room(uint32_t position)
 {
-    if (g_fl.count == 0u || position != OLDEST->store_at) {
+    if (COUNT == 0u || position != OLDEST->store_at) {
         return 1;
     }
-    if (g_fl.count == 1u) {
+    if (COUNT == 1u) {
         return 0;
     }
     EVICT_OLDEST();
@@ -163,12 +168,12 @@ static void flight_save(const struct bs_cpu_state *cpu)
     if (g_fl.broken != 0u) {
         /* The newest segment lost events: nothing before this point can
          * be replayed. */
-        while (g_fl.count != 0u) {
+        while (COUNT != 0u) {
             EVICT_OLDEST();
         }
         g_fl.broken = 0u;
     }
-    if (g_fl.count == BS_FLIGHT_SEGMENTS) {
+    if (COUNT == BS_FLIGHT_SEGMENTS) {
         EVICT_OLDEST();
     }
     regions[0].address = (uint32_t)(uintptr_t)g_fl.cfg.ram_start;
@@ -201,13 +206,13 @@ static void flight_save(const struct bs_cpu_state *cpu)
     if (length == 0u) {
         g_fl.status.failed_snapshots++;
     } else {
-        struct segment *s = &g_fl.seg[(g_fl.first + g_fl.count) % BS_FLIGHT_SEGMENTS];
+        struct segment *s = &g_fl.seg[(FIRST + COUNT) % BS_FLIGHT_SEGMENTS];
         s->mmio_start = loads;
         s->irq_start = irqs;
         s->store_at = g_fl.head;
         s->store_words = length;
-        g_fl.count++;
-        g_fl.status.segments = g_fl.count;
+        g_fl.window = WINDOW(FIRST, COUNT + 1u); /* after the entry */
+        g_fl.status.segments = COUNT;
         g_fl.head = w.at;
         g_fl.status.last_packed_bytes = length * 4u;
     }
@@ -297,6 +302,24 @@ static int power_of_two(uint32_t n)
     return n != 0u && (n & (n - 1u)) == 0u;
 }
 
+static uint32_t log2_of(uint32_t n)
+{
+    uint32_t k = 0u;
+    while ((1u << k) != n) {
+        ++k;
+    }
+    return k;
+}
+
+/* All ones: a lap no written event carries for 2^24 - 1 laps (the
+ * interrupt ring's for 255), and an invalid size and exception number. */
+static void fill(uint32_t *words, uint32_t n)
+{
+    while (n-- != 0u) {
+        *words++ = 0xFFFFFFFFu;
+    }
+}
+
 int bs_flight_start(const struct bs_flight_config *cfg)
 {
     uint32_t masked = primask();
@@ -308,18 +331,24 @@ int bs_flight_start(const struct bs_flight_config *cfg)
         return -1;
     }
     __asm__ volatile("cpsid i" ::: "memory");
+    g_fl.state = FL_OFF;
     g_fl.magic = FL_MAGIC;
-    g_fl.state = FL_RUNNING;
     g_fl.cfg = *cfg;
     g_fl.image_crc = bs_crc32(cfg->image_start, span(cfg->image_start, cfg->image_end));
-    g_fl.first = 0u;
-    g_fl.count = 0u;
+    g_fl.cfg_crc = bs_crc32(&g_fl, (uint32_t)((uintptr_t)&g_fl.cfg_crc - (uintptr_t)&g_fl));
+    g_fl.window = WINDOW(0u, 0u);
+    g_fl.open = 0u;
     g_fl.head = 0u;
     g_fl.broken = 0u;
     {
         static const struct bs_flight_status zero;
         g_fl.status = zero;
     }
+    /* No event in the rings carries a lap before it is written (after a
+     * reset the end of the events is found from the laps). */
+    fill((uint32_t *)cfg->mmio_ring, cfg->mmio_ring_count * (uint32_t)sizeof *cfg->mmio_ring / 4u);
+    fill((uint32_t *)cfg->irq_ring, cfg->irq_ring_count * (uint32_t)sizeof *cfg->irq_ring / 4u);
+    g_fl.state = FL_RUNNING;
     if (bs_mmio_trap_enable_ring(cfg->mmio_ring, cfg->mmio_ring_count, 0u, mmio_full) != 0 ||
         bs_irq_record_start_ring(cfg->irq_ring, cfg->irq_ring_count, 0u, irq_full,
                                  &bs_mmio_trap_stats()->loads, cfg->stack_top) != 0) {
@@ -384,6 +413,8 @@ static uint32_t state_crc(void)
     return bs_crc32(&g_fl, (uint32_t)((uintptr_t)&g_fl.crc - (uintptr_t)&g_fl));
 }
 
+static void seal(void);
+
 /* Runs inside the final bs_snapshot_take(), below the caller's SP. */
 static void flight_finish(const struct bs_cpu_state *cpu)
 {
@@ -409,7 +440,14 @@ static void flight_finish(const struct bs_cpu_state *cpu)
     e->regions[1].length = top - sp;
     e->ram_crc32 = crc_ram(0u, e->regions[0].address, e->regions[0].length, cpu->sp);
     e->ram_crc32 = crc_ram(e->ram_crc32, e->regions[1].address, e->regions[1].length, cpu->sp);
-    if (g_fl.broken != 0u || g_fl.count == 0u) {
+    seal();
+}
+
+/* The recording is complete: count it, take the CRCs that check it after
+ * a reset, and mark it saved. */
+static void seal(void)
+{
+    if (g_fl.broken != 0u || COUNT == 0u) {
         g_fl.state = FL_FAILED;
         return;
     }
@@ -420,6 +458,72 @@ static void flight_finish(const struct bs_cpu_state *cpu)
     g_fl.events_crc = events_crc();
     g_fl.state = FL_DONE;
     g_fl.crc = state_crc();
+}
+
+/* An event with its lap was written completely (BS_MMIO_LAP, BS_IRQ_LAP). */
+static int mmio_complete(uint32_t i, uint32_t shift)
+{
+    const struct bs_mmio_event *e = &g_fl.cfg.mmio_ring[i & (g_fl.cfg.mmio_ring_count - 1u)];
+    uint32_t lap = e->reserved[0] | ((uint32_t)e->reserved[1] << 8) | ((uint32_t)e->reserved[2] << 16);
+    return lap == BS_MMIO_LAP(i, shift) && (e->size == 1u || e->size == 2u || e->size == 4u);
+}
+
+static int irq_complete(uint32_t i, uint32_t shift)
+{
+    const struct bs_irq_event *e = &g_fl.cfg.irq_ring[i & (g_fl.cfg.irq_ring_count - 1u)];
+    return (e->exception & ~0x1FFu) == BS_IRQ_LAP(i, shift) && (e->exception & 0x1FFu) >= 2u;
+}
+
+/*
+ * A reset ended a recording that was running (no bs_flight_stop(): a
+ * watchdog, the reset pin, a reset from software). Its events end at the
+ * last complete one, found from the laps; the recording has an open end:
+ * no end state, and replay runs until it needs a load that is not
+ * recorded (ADR 0016). Returns 0 if nothing can be kept.
+ */
+static int recover(void)
+{
+    const struct bs_flight_config *c = &g_fl.cfg;
+    uint32_t k, i, mshift, ishift;
+
+    if (g_fl.cfg_crc != bs_crc32(&g_fl, (uint32_t)((uintptr_t)&g_fl.cfg_crc - (uintptr_t)&g_fl)) ||
+        !power_of_two(c->mmio_ring_count) || !power_of_two(c->irq_ring_count) || COUNT == 0u ||
+        COUNT > BS_FLIGHT_SEGMENTS || FIRST >= BS_FLIGHT_SEGMENTS || g_fl.broken != 0u) {
+        return 0;
+    }
+    for (k = 0; k < COUNT; ++k) {
+        const struct segment *s = &g_fl.seg[(FIRST + k) % BS_FLIGHT_SEGMENTS];
+        if (s->store_at >= c->store_words || s->store_words > c->store_words ||
+            s->mmio_start - OLDEST->mmio_start > c->mmio_ring_count ||
+            s->irq_start - OLDEST->irq_start > c->irq_ring_count) {
+            return 0;
+        }
+    }
+    mshift = log2_of(c->mmio_ring_count);
+    ishift = log2_of(c->irq_ring_count);
+    for (i = OLDEST->mmio_start; i - OLDEST->mmio_start < c->mmio_ring_count && mmio_complete(i, mshift);
+         ++i) {
+    }
+    g_fl.mmio_end = i;
+    for (i = OLDEST->irq_start; i - OLDEST->irq_start < c->irq_ring_count && irq_complete(i, ishift) &&
+                                c->irq_ring[i & (c->irq_ring_count - 1u)].mmio_index - OLDEST->mmio_start <=
+                                    g_fl.mmio_end - OLDEST->mmio_start;
+         ++i) {
+    }
+    g_fl.irq_end = i;
+    if (g_fl.mmio_end - OLDEST->mmio_start < NEWEST->mmio_start - OLDEST->mmio_start ||
+        g_fl.irq_end - OLDEST->irq_start < NEWEST->irq_start - OLDEST->irq_start) {
+        return 0; /* the newest segment's start is not among the events */
+    }
+    {
+        static const struct bs_record_end_state no_end;
+        static const struct bs_fp_state no_fp;
+        g_fl.end = no_end;
+        g_fl.fp_end = no_fp;
+    }
+    g_fl.open = 1u;
+    seal();
+    return g_fl.state == FL_DONE;
 }
 
 void bs_flight_stop(void)
@@ -437,11 +541,16 @@ void bs_flight_stop(void)
 int bs_flight_saved(void)
 {
     const struct bs_flight_config *c = &g_fl.cfg;
-    if (g_fl.magic != FL_MAGIC || g_fl.state != FL_DONE || g_fl.crc != state_crc() ||
-        g_fl.count == 0u || g_fl.count > BS_FLIGHT_SEGMENTS || g_fl.first >= BS_FLIGHT_SEGMENTS) {
+    if (g_fl.magic != FL_MAGIC || s_running != 0u ||
+        g_fl.image_crc != bs_crc32(c->image_start, span(c->image_start, c->image_end))) {
         return 0;
     }
-    return g_fl.image_crc == bs_crc32(c->image_start, span(c->image_start, c->image_end));
+    if (g_fl.state == FL_RUNNING && !recover()) {
+        g_fl.state = FL_FAILED;
+        return 0;
+    }
+    return g_fl.state == FL_DONE && g_fl.crc == state_crc() && COUNT != 0u &&
+           COUNT <= BS_FLIGHT_SEGMENTS && FIRST < BS_FLIGHT_SEGMENTS;
 }
 
 void bs_flight_discard(void)
@@ -550,18 +659,6 @@ static int check_snapshot(uint32_t *regions_crc)
     return 1;
 }
 
-/* A part of a ring, from event first to event end (counters). */
-static void emit_ring(struct writer *w, const void *ring, uint32_t count, uint32_t size,
-                      uint32_t first, uint32_t end)
-{
-    const uint8_t *base = (const uint8_t *)ring;
-    while (first != end) {
-        uint32_t at = first & (count - 1u);
-        uint32_t n = count - at < end - first ? count - at : end - first;
-        chunk_data(w, base + at * size, n * size);
-        first += n;
-    }
-}
 
 uint32_t bs_flight_write(void (*put)(const void *data, uint32_t len, void *ctx), void *ctx)
 {
@@ -579,7 +676,7 @@ uint32_t bs_flight_write(void (*put)(const void *data, uint32_t len, void *ctx),
     w.file_crc = 0u;
     w.bytes = 0u;
     header[0] = BS_REC_MAGIC;
-    header[1] = BS_REC_VERSION;
+    header[1] = g_fl.open != 0u ? BS_REC_VERSION_OPEN : BS_REC_VERSION;
     header[2] = sizeof header;
     header[3] = 7u; /* chunks */
     emit(&w, header, sizeof header);
@@ -608,8 +705,13 @@ uint32_t bs_flight_write(void (*put)(const void *data, uint32_t len, void *ctx),
     words[1] = 0u; /* dropped */
     chunk_begin(&w, BS_REC_CHUNK_MMIO, 8u + words[0] * (uint32_t)sizeof(struct bs_mmio_event));
     chunk_data(&w, words, 8u);
-    emit_ring(&w, g_fl.cfg.mmio_ring, g_fl.cfg.mmio_ring_count, sizeof(struct bs_mmio_event),
-              s->mmio_start, g_fl.mmio_end);
+    for (i = s->mmio_start; i != g_fl.mmio_end; ++i) {
+        struct bs_mmio_event e = g_fl.cfg.mmio_ring[i & (g_fl.cfg.mmio_ring_count - 1u)];
+        e.reserved[0] = 0u; /* the lap */
+        e.reserved[1] = 0u;
+        e.reserved[2] = 0u;
+        chunk_data(&w, &e, sizeof e);
+    }
     chunk_end(&w);
 
     words[0] = g_fl.irq_end - s->irq_start;
@@ -621,6 +723,7 @@ uint32_t bs_flight_write(void (*put)(const void *data, uint32_t len, void *ctx),
         /* Read counts from the recording's start. */
         struct bs_irq_event e = g_fl.cfg.irq_ring[i & (g_fl.cfg.irq_ring_count - 1u)];
         e.mmio_index -= s->mmio_start;
+        e.exception &= 0x1FFu; /* without the lap */
         chunk_data(&w, &e, sizeof e);
     }
     chunk_end(&w);
@@ -631,7 +734,15 @@ uint32_t bs_flight_write(void (*put)(const void *data, uint32_t len, void *ctx),
     chunk_end(&w);
     words[0] = 0u; /* no DMA buffers */
     chunk(&w, BS_REC_CHUNK_DMA, words, 4u);
-    chunk(&w, BS_REC_CHUNK_END, &g_fl.end, sizeof g_fl.end);
+    if (g_fl.open != 0u) {
+        /* No end state: replay runs until it needs a load that is not
+         * recorded. */
+        struct bs_record_end_state e = g_fl.end;
+        e.region_count = BS_REC_END_OPEN;
+        chunk(&w, BS_REC_CHUNK_END, &e, sizeof e);
+    } else {
+        chunk(&w, BS_REC_CHUNK_END, &g_fl.end, sizeof g_fl.end);
+    }
     {
         uint32_t crc = w.file_crc;
         emit(&w, &crc, sizeof crc);

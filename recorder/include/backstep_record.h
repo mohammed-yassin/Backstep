@@ -38,6 +38,11 @@ extern "C" {
 
 #define BS_REC_MAGIC 0x43525342u /* "BSRC" little-endian */
 #define BS_REC_VERSION 4u /* 2: IRQS (M4); 3: FPUS (M7); 4: DMAR (M7) */
+/* 5 (M9): the same chunks; a recording that a reset ended has an open end:
+ * its END chunk's region count is BS_REC_END_OPEN (no end state). Only
+ * such recordings are written as version 5. */
+#define BS_REC_VERSION_OPEN 5u
+#define BS_REC_END_OPEN 0xFFFFFFFFu
 
 /* Chunk types: four ASCII characters, little-endian. */
 #define BS_REC_CHUNK_TARGET 0x44544754u /* "TGTD" */

@@ -15,17 +15,22 @@ times, the recording written at the end is the last stretch that fit.
      in memory that survived, is written after the restart and replays.
      Damaged events or a damaged store after the reset must be refused, and
      so must a recording whose newest segment overflowed its ring.
-  4. Traces: QEMU's instruction trace from the recording's first snapshot
+  4. Watchdogs: the core resets in the middle of the run, from a timer
+     handler, with no stop. After the restart the recorder finds where the
+     events end from their laps, and the recording (version 5, an open end)
+     replays every event up to the reset the program requested. That holds
+     before the rings first wrap too. GDB runs to that end and back.
+  5. Traces: QEMU's instruction trace from the recording's first snapshot
      (a checkpoint late in the run) to its end equals the replay, state for
      state, checkpoints and interrupts included (recorder code left out).
-  5. RAM: the recorder's sections, from the linker map, within --budget.
-  6. Overhead: the cost of a trapped load with the ring (mmio_trap_test's
+  6. RAM: the recorder's sections, from the linker map, within --budget.
+  7. Overhead: the cost of a trapped load with the ring (mmio_trap_test's
      MEASURE line) within 5% of M1's, and a checkpoint's cost per byte of
      RAM within the target.
 
 Usage: replay-flight-test.py --backstep B --elf replay_irq_test_flight.elf
        [--fp-elf ..._fp.elf] [--trap-elf mmio_trap_test.elf] [--runs N]
-       [--crashes N] [--resets N] [--traces N] [--budget BYTES]
+       [--crashes N] [--resets N] [--watchdogs N] [--traces N] [--budget BYTES]
 
 SPDX-License-Identifier: MIT
 """
@@ -65,11 +70,12 @@ TIMER_TICK_INSTRUCTIONS = 40  # the 25 MHz dual timer under -icount shift=0
 # wrapper, runs in both and is compared like an interrupt stub).
 CAPTURE_FILES = irq.CAPTURE_FILES + ("flight.c", "bs_pack.c", "snapshot.c")
 WRAPPER = "bs_flight_checkpoint"
-# Left out of QEMU's trace: they run outside the replayed instructions
-# (and are by far most of the instructions).
+# Left out of QEMU's trace: they never run inside the replayed
+# instructions (recorder code, start-up) and are by far most of the
+# instructions. Not the console's: a watchdog run prints in the stretch.
 NOT_TRACED = ("flight_save", "flight_finish", "bs_flight_write", "bs_pack_word", "bs_crc32_update",
-              "bs_snapshot_header_build", "Reset_Handler", "test_putc", "test_puts", "put", "emit",
-              "chunk_data", "events_crc", "check_snapshot", "bs_flight_saved", "crc_ram")
+              "bs_snapshot_header_build", "Reset_Handler", "emit", "chunk_data", "events_crc",
+              "check_snapshot", "bs_flight_saved", "crc_ram", "recover")
 LOG_LIMIT_KB = 4_000_000
 
 
@@ -187,6 +193,7 @@ def main() -> int:
     ap.add_argument("--runs", type=int, default=20)
     ap.add_argument("--crashes", type=int, default=5)
     ap.add_argument("--resets", type=int, default=5)
+    ap.add_argument("--watchdogs", type=int, default=5)
     ap.add_argument("--traces", type=int, default=2)
     ap.add_argument("--budget", type=int, default=45056)
     args = ap.parse_args()
@@ -197,10 +204,14 @@ def main() -> int:
         failures += not ok
         print(f"{'PASS' if ok else 'FAIL'} {name}" + (f"\n    {detail}" if detail and not ok else ""))
 
-    def replay(elf: Path, rec: Path, trace: Path | None = None) -> tuple[bool, str]:
+    def replay(elf: Path, rec: Path, trace: Path | None = None, open_end: bool = False) -> tuple[bool, str]:
         cmd = [str(Path(args.backstep).resolve()), "replay", str(elf), str(rec)] + (["--trace", str(trace)] if trace else [])
         r = subprocess.run(cmd, capture_output=True, text=True)
-        return r.returncode == 0 and "replay: PASS" in r.stdout, (r.stdout + r.stderr).strip()[-400:]
+        # An open end must be the reset the program requested: every event
+        # the recorder found, up to it (one missing would end it earlier).
+        end_ok = ("up to the system reset the program requests" in r.stdout) == open_end
+        return (r.returncode == 0 and "replay: PASS" in r.stdout and end_ok,
+                (r.stdout + r.stderr).strip()[-400:])
 
     images = [(args.elf, False)] + ([(args.fp_elf, True)] if args.fp_elf else [])
     with tempfile.TemporaryDirectory() as tmp:
@@ -252,6 +263,30 @@ def main() -> int:
         check(ok == args.resets, f"{ok} of {args.resets} recordings survive a reset (SYSRESETREQ), are "
               "written after the restart and replay exactly")
 
+        ok = 0
+        cases = [f"w={seed}" for seed in range(1, args.watchdogs + 1)] + (["w=7:n=8"] if args.watchdogs else [])
+        for arg in cases:
+            work = Path(tmp) / f"w{arg[2:].replace(':', '')}"
+            work.mkdir()
+            serial = qemu(elf, arg, work)
+            rec = work / "recording.bsr"
+            good, detail = replay(elf, rec, open_end=True) if "recovered" in serial else (False, serial[-300:])
+            ok += good and "RESULT PASS" in serial and rec.read_bytes()[4] == 5
+            if not good:
+                print(f"    watchdog {arg}: {detail}")
+            if good and arg == cases[0]:
+                gdb = subprocess.run(
+                    ["gdb-multiarch", "-q", "-batch", "-nx", "-ex", "set pagination off", "-ex", f"file {elf}",
+                     "-ex", f"target remote | {Path(args.backstep).resolve()} gdb --stdio {elf} {rec}",
+                     "-ex", "continue", "-ex", "reverse-stepi", "-ex", "bt 2"],
+                    capture_output=True, text=True, timeout=300)
+                check("in reset_core ()" in gdb.stdout and "timer1_isr ()" in gdb.stdout,
+                      "GDB on a watchdog recording: continue reaches the reset in the timer handler, "
+                      "and runs back from it", (gdb.stdout + gdb.stderr)[-400:])
+        check(ok == len(cases), f"{ok} of {len(cases)} recordings a reset cut short (no stop: a "
+              "watchdog, one before the rings first wrap) are recovered after the restart and replay "
+              "every event, to the reset (version 5, open end)")
+
         for mode, what in (("x", "damaged events"), ("z", "a damaged store")):
             work = Path(tmp) / f"d{mode}"
             work.mkdir()
@@ -269,7 +304,7 @@ def main() -> int:
 
         for n in range(args.traces):
             elf_t, fpu = images[n % len(images)]
-            arg = "c=2" if n == args.traces - 1 and args.traces > 1 else f"s={n + 1}"
+            arg = (("c=2", "w=3")[n % 2] if n >= 2 else f"s={n + 1}")
             work = Path(tmp) / f"t{n}"
             work.mkdir()
             capture, stubs, functions = ranges(elf_t)
@@ -277,7 +312,7 @@ def main() -> int:
             serial = qemu(elf_t, arg, work, log, functions, fpu)
             st = status(serial)
             trace = work / "replay.trace"
-            good, detail = replay(elf_t, work / "recording.bsr", trace)
+            good, detail = replay(elf_t, work / "recording.bsr", trace, open_end=arg.startswith("w"))
             if not good:
                 check(False, f"trace run {arg}: replay", detail)
                 continue

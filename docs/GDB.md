@@ -72,27 +72,27 @@ setting and stops recording, as a crash dump would.
 ```text
 (gdb) continue
 No more reverse-execution history.
-bs_snapshot_take (...) at ../recorder/src/snapshot.c:21   <- the end, called from fail()
+bs_snapshot_take (...) at ../recorder/src/snapshot.c:22   <- the end, called from fail()
 (gdb) print g_rx.limit
-$1 = 101                                                  <- should be 100
+$1 = 356                                                  <- should be 300
 (gdb) watch g_rx.limit
 Hardware watchpoint 1: g_rx.limit
 (gdb) reverse-continue
 Hardware watchpoint 1: g_rx.limit
 
-Old value = 101
-New value = 100
-0x000001da in rx_isr () at targets/qemu-mps2-an386/demo_overrun.c:78
-78	        g_rx.line[g_rx_len] = c;        /* DEMO-BUG-STORE */
+Old value = 356
+New value = 300
+0x000001e2 in rx_isr () at targets/qemu-mps2-an386/demo_overrun.c:81
+81	        g_rx.line[g_rx_len] = c;        /* DEMO-BUG-STORE */
 (gdb) bt
-#0  0x000001da in rx_isr () at targets/qemu-mps2-an386/demo_overrun.c:78
+#0  0x000001e2 in rx_isr () at targets/qemu-mps2-an386/demo_overrun.c:81
 #1  <signal handler called>
-#2  take_line (round=3) at targets/qemu-mps2-an386/demo_overrun.c:132
-#3  main () at targets/qemu-mps2-an386/demo_overrun.c:173
+#2  0x000002de in take_line (round=3) at targets/qemu-mps2-an386/demo_overrun.c:136
+#3  main () at targets/qemu-mps2-an386/demo_overrun.c:176
 ```
 
-Reading backwards, "Old value" is the value after the store (101) and
-"New value" the value before it (100). GDB stops on the store instruction
+Reading backwards, "Old value" is the value after the store (356) and
+"New value" the value before it (300). GDB stops on the store instruction
 itself. To try this yourself:
 
 ```bash

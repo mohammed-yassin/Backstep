@@ -223,10 +223,14 @@ fn inspect(path: &PathBuf) -> Result<ExitCode, ExitCode> {
         println!("  DMA buffer      {size} bytes at {base:#010x}");
     }
     println!("  interrupts      {}", rec.irqs.len());
-    println!(
-        "  end             lr {:#010x}, sp {:#010x}, RAM CRC-32 {:08X}",
-        rec.end.cpu.lr, rec.end.cpu.sp, rec.end.ram_crc32
-    );
+    if rec.end.open {
+        println!("  end             open (a reset ended the recording: no end state)");
+    } else {
+        println!(
+            "  end             lr {:#010x}, sp {:#010x}, RAM CRC-32 {:08X}",
+            rec.end.cpu.lr, rec.end.cpu.sp, rec.end.ram_crc32
+        );
+    }
     Ok(ExitCode::SUCCESS)
 }
 
@@ -272,10 +276,30 @@ fn replay(
                     report.retries
                 );
             }
-            println!(
-                "replay: end state matches the recording (registers, RAM CRC-32 {:08X})",
-                report.ram_crc32
-            );
+            match report.open_end {
+                None => println!(
+                    "replay: end state matches the recording (registers, RAM CRC-32 {:08X})",
+                    report.ram_crc32
+                ),
+                Some(end) => println!(
+                    "replay: open end (a reset ended the recording; no end state to check): {}",
+                    match end {
+                        backstep_replay::OpenEnd::UnrecordedLoad { pc } => format!(
+                            "every recorded event replayed, up to the next peripheral load, \
+                             at {pc:#010x}, which was not recorded"
+                        ),
+                        backstep_replay::OpenEnd::Reset { pc } => format!(
+                            "every recorded event replayed, up to the system reset the \
+                             program requests at {pc:#010x}"
+                        ),
+                        backstep_replay::OpenEnd::Tail { pc } => format!(
+                            "every recorded event replayed, then {} instructions without a \
+                             peripheral load, to {pc:#010x}",
+                            backstep_replay::OPEN_TAIL
+                        ),
+                    }
+                ),
+            }
             println!("replay: PASS");
             Ok(ExitCode::SUCCESS)
         }

@@ -8,7 +8,7 @@ checks the JSON answers against them:
 
   demo_overrun.c  buffer overrun in an interrupt handler: the last write
                   to g_rx.limit is the overrunning store (DEMO-BUG-STORE),
-                  in the IRQ8 (TIMER0) handler; value 100 before.
+                  in the IRQ8 (TIMER0) handler; the setting (LIMIT) before.
   demo_stack.c    a task's stack overflows into its state: the last write
                   to g_task.state is the push in walk() (WHY-STACK-PUSH),
                   in thread mode, flagged as through the stack pointer.
@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -94,16 +95,17 @@ def main() -> int:
         w = why(elf, rec, "g_rx.limit")
         last = w["last_write"]
         line = marker("demo_overrun.c", "DEMO-BUG-STORE")
+        limit = int(re.search(r"#define LIMIT (\d+)u", (SRC / "demo_overrun.c").read_text()).group(1))
         check(last is not None and last["at"]["line"] == line and last["at"]["function"] == "rx_isr"
               and last["context"] == {"kind": "handler", "exception": 24, "name": "IRQ8"}
-              and last["before"] == 100 and last["after"] != 100 and w["value"] == last["after"],
+              and last["before"] == limit and last["after"] != limit and w["value"] == last["after"],
               f"overrun: the last write to g_rx.limit is the overrunning store (line {line}, IRQ8 handler)",
               json.dumps(last))
         check(len(w["writes"]) == 1 and not w["lost_updates"] and not last["near_stack_pointer"],
               "overrun: one write, no lost update, not through the stack", json.dumps(w["writes"]))
         early = why(elf, rec, "g_rx.limit", "--at", str(last["position"]))
-        check(early["last_write"] is None and early["value"] == 100,
-              "overrun: --at the store's position: not written yet, still 100", json.dumps(early)[:200])
+        check(early["last_write"] is None and early["value"] == limit,
+              f"overrun: --at the store's position: not written yet, still {limit}", json.dumps(early)[:200])
         member = why(elf, rec, "g_rx.line[15]")
         check(member["variable"]["address"] == w["variable"]["address"] - 1 and member["variable"]["size"] == 1,
               "overrun: g_rx.line[15] is the byte before g_rx.limit", json.dumps(member["variable"]))

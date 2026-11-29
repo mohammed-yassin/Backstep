@@ -25,7 +25,8 @@ extern "C" {
 #endif
 
 struct bs_irq_event {
-    uint32_t exception;   /* IPSR of the exception being entered */
+    uint32_t exception;   /* IPSR of the exception being entered; bits 23-16:
+                             the lap in ring mode (BS_IRQ_LAP), else 0 */
     uint32_t r[13];       /* r0-r12 of the interrupted context */
     uint32_t sp;          /* SP of the interrupted context, before stacking */
     uint32_t lr;          /* LR of the interrupted context */
@@ -35,6 +36,11 @@ struct bs_irq_event {
     uint32_t stack_hash;  /* bs_stack_hash() of the live stack top */
     uint32_t fpccr;       /* FPCCR at the stub's entry, or BS_IRQ_NO_FPCCR (M7) */
 };
+
+/* In ring mode, event n has BS_IRQ_LAP(n, log2 of the ring size) in bits
+ * 23-16 of its exception field, written last (see BS_MMIO_LAP).
+ * Recordings store 0 there. */
+#define BS_IRQ_LAP(n, shift) ((uint32_t)(uint8_t)((n) >> (shift)) << 16)
 
 /* bs_irq_event.fpccr when the FPU is disabled (CPACR cp10 = 0): there is
  * then no floating-point context to tell apart. With it, replay tells an

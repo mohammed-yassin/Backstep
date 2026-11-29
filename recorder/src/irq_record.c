@@ -12,6 +12,7 @@ static struct bs_irq_event *s_log BS_STATE;
 /* Event n goes to s_log[n & s_mask] while s_room is not zero (as in
  * mpu_trap.c); events from s_floor on may be looked back at. */
 static uint32_t s_mask BS_STATE;
+static uint32_t s_shift BS_STATE;
 static uint32_t s_room BS_STATE;
 static uint32_t s_floor BS_STATE;
 static uint32_t (*s_full)(uint32_t count) BS_STATE;
@@ -37,6 +38,7 @@ void bs_irq_record_start(struct bs_irq_event *log, uint32_t capacity,
     s_stack_top = (const uint32_t *)stack_top;
     s_log = log;
     s_mask = 0xFFFFFFFFu;
+    s_shift = 31u;
     s_room = log != 0 ? capacity : 0u;
     s_full = 0;
     s_floor = 0u;
@@ -55,6 +57,8 @@ int bs_irq_record_start_ring(struct bs_irq_event *ring, uint32_t capacity, uint3
     }
     bs_irq_record_start(ring, room, mmio_counter, stack_top);
     s_mask = capacity - 1u;
+    for (s_shift = 0u; (1u << s_shift) != capacity; ++s_shift) {
+    }
     s_full = full;
     return 0;
 }
@@ -131,7 +135,6 @@ void bs_irq_record(const uint32_t *callee, const uint32_t *frame, uint32_t ipsr,
 
     e = &s_log[n & s_mask];
     xpsr = frame[7];
-    e->exception = ipsr & 0x1FFu;
     e->r[0] = frame[0];
     e->r[1] = frame[1];
     e->r[2] = frame[2];
@@ -164,4 +167,8 @@ void bs_irq_record(const uint32_t *callee, const uint32_t *frame, uint32_t ipsr,
         }
         e->stack_hash = bs_stack_hash(live, words);
     }
+    /* The exception number last, with the ring's lap (BS_IRQ_LAP): after
+     * a reset, an event with its lap is complete. */
+    __asm__ volatile("" ::: "memory");
+    e->exception = (ipsr & 0x1FFu) | ((uint32_t)(uint8_t)(n >> s_shift) << 16);
 }
