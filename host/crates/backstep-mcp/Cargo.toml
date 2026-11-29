@@ -1,0 +1,20 @@
+[package]
+name = "backstep-mcp"
+description = "A Model Context Protocol server: AI agents query a replayed recording (the timeline, who wrote a variable) and step through it"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+backstep-emu = { path = "../backstep-emu" }
+backstep-query = { path = "../backstep-query" }
+backstep-replay = { path = "../backstep-replay" }
+self_cell = "1"
+serde_json = "1"
+
+
+[lints]
+workspace = true

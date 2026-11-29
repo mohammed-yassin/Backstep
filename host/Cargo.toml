@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/backstep-core", "crates/backstep-cli", "crates/backstep-emu", "crates/backstep-gdb", "crates/backstep-query", "crates/backstep-replay", "crates/backstep-mkdbg"]
+members = ["crates/backstep-core", "crates/backstep-cli", "crates/backstep-emu", "crates/backstep-gdb", "crates/backstep-query", "crates/backstep-replay", "crates/backstep-mkdbg", "crates/backstep-mcp"]
 
 [workspace.package]
 version = "0.1.0"

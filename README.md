@@ -15,7 +15,7 @@ watchpoint finds the store that did it. Walkthrough: [docs/GDB.md](docs/GDB.md).
 > and GDB with reverse execution all work and are tested in CI (see
 > [TESTING.md](docs/TESTING.md)). The runs on a real board are queued for
 > [hardware verification](docs/HARDWARE_VERIFICATION.md). Firmware that
-> uses the FPU records and replays too; RTOS threads come later. Binaries: [releases](https://github.com/mohammed-yassin/Backstep/releases);
+> uses the FPU records and replays too, and so does FreeRTOS. Binaries: [releases](https://github.com/mohammed-yassin/Backstep/releases);
 > what changed: [CHANGELOG](CHANGELOG.md); what comes next:
 > [roadmap](docs/ROADMAP.md).
 
@@ -156,6 +156,14 @@ task behind each access. Guide: [docs/FREERTOS.md](docs/FREERTOS.md).
 keeps the last stretch: a fault, an assertion or a watchdog reset can be
 replayed afterwards, even after the chip has restarted. Guide:
 [docs/FLIGHT.md](docs/FLIGHT.md).
+
+### AI agents
+
+`backstep mcp` is a Model Context Protocol server: an AI agent can read
+the timeline, ask who wrote a variable, and step and run through a
+recording, forwards and backwards. In Claude Code:
+`claude mcp add backstep -- backstep mcp firmware.elf crash.bsr`. Guide:
+[docs/MCP.md](docs/MCP.md).
 
 ### Supported hardware
 

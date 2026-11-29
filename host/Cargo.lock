@@ -68,6 +68,7 @@ dependencies = [
  "backstep-core",
  "backstep-emu",
  "backstep-gdb",
+ "backstep-mcp",
  "backstep-mkdbg",
  "backstep-query",
  "backstep-replay",
@@ -90,6 +91,17 @@ dependencies = [
  "backstep-emu",
  "backstep-query",
  "backstep-replay",
+]
+
+[[package]]
+name = "backstep-mcp"
+version = "0.1.0"
+dependencies = [
+ "backstep-emu",
+ "backstep-query",
+ "backstep-replay",
+ "self_cell",
+ "serde_json",
 ]
 
 [[package]]
@@ -224,6 +236,12 @@ checksum = "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001"
 dependencies = [
  "proc-macro2",
 ]
+
+[[package]]
+name = "self_cell"
+version = "1.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2ab42ca02749e120097e328d91d415325bdf43b1c72c4c8badf37375fe40a813"
 
 [[package]]
 name = "serde"

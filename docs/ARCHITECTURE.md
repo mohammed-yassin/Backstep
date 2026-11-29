@@ -69,6 +69,9 @@ keeps it small enough for a microcontroller's RAM.
   variable, lost updates, the interrupt and fault timeline; DWARF
   debug information for variables and source lines
   ([ADR 0011](adr/0011-queries.md)).
+- `backstep-mcp`: the Model Context Protocol server (`backstep mcp`): the
+  queries and the timeline as tools for AI agents
+  ([ADR 0018](adr/0018-mcp-server.md)).
 - `backstep-cli`: the `backstep` command.
 - `unsafe` code is forbidden in the workspace (`unsafe_code = "forbid"`).
 - The emulator is written from scratch so the whole project stays MIT

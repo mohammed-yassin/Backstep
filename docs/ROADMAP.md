@@ -23,7 +23,7 @@ Status legend: **Done** (merged, automated criteria met) ·
 | M8 | FreeRTOS | Done |
 | M9 | Field flight recorder | Done |
 | M10 | mkdbg interoperability | Done, except the coordination issue (pending approval) |
-| M11 | MCP server for AI agents | Planned |
+| M11 | MCP server for AI agents | In progress |
 | M12 | v1.0 hardening and launch | Planned |
 
 ---
@@ -323,9 +323,29 @@ It also checks a crash's fault, its cause, and the call that led to it.
 
 ## M11: MCP server for AI agents
 
+**Status: in progress.**
+
 **Acceptance criteria**
 - Scripted MCP client tests query the timeline, ask who wrote a
   variable, and step through a recording.
+
+**Progress**
+- Part 1 ([ADR 0018](adr/0018-mcp-server.md), [guide](MCP.md)):
+  - `backstep mcp` serves 9 read-only tools: summary, timeline, who
+    wrote a variable, state, step, run (to a location or a variable
+    access, both ways), reads, FreeRTOS tasks.
+  - It speaks MCP 2026-07-28 (per-request metadata, `server/discover`)
+    and 2025-11-25 to 2024-11-05 (the `initialize` handshake). Every
+    tool takes an explicit position, so no state is kept for the client.
+  - The scripted client test runs both eras on QEMU recordings
+    (`scripts/mcp-test.py`):
+    - the timeline equals `backstep timeline`'s;
+    - the example bugs and the FreeRTOS race are answered as
+      `backstep why` answers them;
+    - 2000 steps from the start and steps at 40 random positions, both
+      ways, each state equal to `backstep replay --trace`'s.
+- Next: a conformance check with the official MCP SDK as the client;
+  source-line stepping.
 
 ## M12: v1.0 hardening and launch
 
