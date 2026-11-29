@@ -105,6 +105,9 @@ run_firmware() {
     make -C firmware rtos FREERTOS="$rtos"
     python3 scripts/replay-rtos-test.py --backstep host/target/release/backstep \
         --elf firmware/build/qemu-mps2-an386/rtos_demo.elf --runs 20 --traces 2
+    step "FreeRTOS in GDB: info threads lists the tasks; a waiting task's registers, read from its stack, are the ones it resumes with"
+    python3 scripts/gdb-rtos-test.py --backstep host/target/release/backstep \
+        --elf firmware/build/qemu-mps2-an386/rtos_demo.elf
     step "STM32 HAL: the STM32CubeIDE example (ST's HAL, built as CubeIDE builds it, Debug and Release) records 5 runs on QEMU netduinoplus2, all replay exactly"
     cube="$(scripts/fetch-stm32cube.sh)"
     make -C examples/stm32cubeide-nucleo-f411re CUBE="$cube"

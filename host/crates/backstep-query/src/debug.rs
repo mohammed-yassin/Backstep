@@ -246,8 +246,8 @@ impl<'a> DebugInfo<'a> {
             });
         }
         let end = expr.find(['.', '[']).unwrap_or(expr.len());
-        let (name, mut rest) = (&expr[..end], &expr[end..]);
-        let Some((mut address, mut ty)) = self.global(name) else {
+        let (name, rest) = (&expr[..end], &expr[end..]);
+        let Some((mut address, ty)) = self.global(name) else {
             let address = self
                 .symbols
                 .symbol(name)
@@ -264,6 +264,20 @@ impl<'a> DebugInfo<'a> {
                 type_name: "symbol (no debug information; 4 bytes assumed)".into(),
             });
         };
+        let (offset, ty) = self.walk(expr, ty, rest)?;
+        address += offset;
+        Ok(Variable {
+            expression: expr.to_string(),
+            address,
+            size: ty.size.max(1),
+            type_name: ty.name,
+        })
+    }
+
+    /// Follow `.member` and `[index]` in `rest` from a value of type `ty`:
+    /// the offset reached and its type.
+    fn walk(&self, expr: &str, mut ty: Type, mut rest: &str) -> Result<(u32, Type), LookupError> {
+        let mut at = 0u32;
         while !rest.is_empty() {
             if let Some(after) = rest.strip_prefix('.') {
                 let end = after.find(['.', '[']).unwrap_or(after.len());
@@ -276,7 +290,7 @@ impl<'a> DebugInfo<'a> {
                     .iter()
                     .find(|(n, _, _)| n == member)
                     .ok_or_else(|| LookupError(format!("{} has no member {member:?}", ty.name)))?;
-                address += offset;
+                at += offset;
                 ty = self.resolve(*member_ty);
             } else if let Some(after) = rest.strip_prefix('[') {
                 let close = after
@@ -298,18 +312,60 @@ impl<'a> DebugInfo<'a> {
                     )));
                 }
                 let element = self.resolve(*element);
-                address += index * element.size;
+                at += index * element.size;
                 ty = element;
             } else {
                 return Err(LookupError(format!("cannot read {rest:?} in {expr:?}")));
             }
         }
-        Ok(Variable {
-            expression: expr.to_string(),
-            address,
-            size: ty.size.max(1),
-            type_name: ty.name,
-        })
+        Ok((at, ty))
+    }
+
+    /// The offset and size of `path` (`.member`, `[index]`, as in
+    /// [`DebugInfo::variable`]) inside the type called `type_name` (a
+    /// typedef, or a struct or union tag), as the program's DWARF
+    /// describes it. Used to read a kernel's own structures.
+    ///
+    /// # Errors
+    /// If no such type, or the path is not in it.
+    pub fn member(&self, type_name: &str, path: &str) -> Result<(u32, u32), LookupError> {
+        let ty = self
+            .named_type(type_name)
+            .ok_or_else(|| LookupError(format!("no type called {type_name:?}")))?;
+        let (offset, ty) = self.walk(path, ty, path)?;
+        Ok((offset, ty.size.max(1)))
+    }
+
+    /// The first type in the DWARF with this name.
+    fn named_type(&self, type_name: &str) -> Option<Type> {
+        let mut units = self.dwarf.units();
+        let mut index = 0;
+        while let Ok(Some(header)) = units.next() {
+            let unit = self.dwarf.unit(header).ok()?;
+            let mut entries = unit.entries();
+            while let Ok(Some((_, entry))) = entries.next_dfs() {
+                let tag = entry.tag();
+                if !matches!(
+                    tag,
+                    gimli::DW_TAG_typedef | gimli::DW_TAG_structure_type | gimli::DW_TAG_union_type
+                ) || entry
+                    .attr_value(gimli::DW_AT_declaration)
+                    .ok()
+                    .flatten()
+                    .is_some()
+                {
+                    continue;
+                }
+                if self.name(&unit, entry).as_deref() == Some(type_name) {
+                    let ty = self.resolve_in(&unit, index, entry.offset(), 0)?;
+                    if matches!(ty.shape, Shape::Struct(_)) {
+                        return Some(ty);
+                    }
+                }
+            }
+            index += 1;
+        }
+        None
     }
 
     /// A global variable's address and type.

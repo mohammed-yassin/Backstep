@@ -232,8 +232,11 @@ It also checks a crash's fault, its cause, and the call that led to it.
 - Part 1: FreeRTOS firmware records and replays exactly, recorded from
   inside a task ([ADR 0015](adr/0015-freertos.md)); a QEMU demo with four
   tasks, queues and an interrupt, 20 of 20 runs, traces equal QEMU's.
-- Next: GDB threads (`info threads` from the kernel's task lists) and a
-  race-condition example; then the NUCLEO-F411RE check.
+- Part 2: GDB threads: `info threads` lists the tasks with their
+  states; a waiting task shows the registers it resumes with
+  (`scripts/gdb-rtos-test.py`).
+- Next: a race-condition example traced to its cause between tasks
+  (`backstep why`), and the NUCLEO-F411RE check (20 of 20 runs).
 
 **Acceptance criteria**
 - A demo with 4 tasks, queues and an interrupt replays exactly
