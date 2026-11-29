@@ -23,6 +23,8 @@ run_rust() {
     (cd host && cargo test --locked)
     step "Rust: docs build without warnings"
     (cd host && RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps)
+    step "Docs site: builds; every link and heading anchor in the documentation resolves"
+    python3 scripts/docs-site.py
     # The seed comes from the commit, so each commit tries other inputs and
     # a failure is reproduced by running the same seed again.
     local seed

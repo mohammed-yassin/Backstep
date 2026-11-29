@@ -1,6 +1,6 @@
 # ADR 0019: v1.0 hardening
 
-**Status:** Accepted (M12, parts 1 and 2: fuzz testing, the quick start)
+**Status:** Accepted (M12, parts 1 to 3: fuzz testing, the quick start, signed releases and the docs site)
 
 ## Context
 
@@ -149,4 +149,65 @@ The one change is that the clone's files come from the commit under test
 (`git archive HEAD`), not from GitHub. Building `backstep` from scratch
 is most of the time: 76 to 83 seconds on the development machine, under
 load. A release binary will save even that once releases are published.
+
+## Signed releases
+
+Every release archive and its `SHA256SUMS` gets a build provenance
+attestation from `actions/attest-build-provenance`. The attestation is a
+Sigstore signature, made with GitHub's OIDC identity for the release
+workflow, the repository and the tagged commit.
+
+- **No signing key.** There is nothing for the maintainer to generate,
+  store, rotate or lose. A user checks a download with
+  `gh attestation verify <file> --repo mohammed-yassin/Backstep`, and that
+  also proves it was built by the release workflow from a commit in this
+  repository. This works for public repositories on every GitHub plan.
+- **Tested before any release.** A pull request that changes the release
+  workflow or the changelog runs it as a dry run. The dry run now signs
+  its archives and checks every signature with `gh attestation verify
+  --signer-workflow`, as a user would. Only the publishing step waits for
+  a tag.
+- **Pending: the maintainer.** Tags and releases are pushed by the
+  maintainer: the first signed release is the next tag.
+
+## The docs site
+
+The documentation is Markdown in the repository: the README, the guides
+in `docs/`, the ADRs, the changelog. It reads well on GitHub, but a site
+gives one place with navigation.
+
+**Decision: our own small generator.** `scripts/docs-site.py` (Python's
+standard library only) renders those files to plain HTML pages:
+- a sidebar for the guides, the reference and the decisions;
+- no JavaScript, and nothing fetched from elsewhere.
+
+It renders the subset of Markdown the docs use. A site generator such as
+mdBook would add a tool to install everywhere the checks run, and the
+environment the work is done in cannot install it.
+
+**The build is also a check of the docs.** It fails on:
+- a link to a file that does not exist;
+- a link to a heading that is not in the page it points to;
+- a page in `docs/` or `docs/adr/` that is not in the navigation.
+
+It runs in `scripts/ci.sh` and the Linux CI job, so a broken link cannot
+be merged. A self-test pins how each Markdown construct renders, and
+that broken links are reported. Links to other files in the repository
+(sources, scripts, examples) go to them on GitHub.
+
+**Publishing.** `.github/workflows/pages.yml` builds the site from every
+push to main. It publishes with GitHub Pages once the maintainer turns
+Pages on (Source: GitHub Actions) and sets the repository variable
+`DOCS_SITE` to `pages`. Both are settings that only the maintainer can
+change: this is pending.
+
+## A second board
+
+The criterion names a second board "given a volunteer with hardware".
+- Supporting a board means recording on it, so it needs the board.
+- QEMU emulates no nRF52840: its nRF machine is the Cortex-M0 micro:bit.
+
+This is pending, and stays open for a volunteer. The NUCLEO-F411RE
+checks queued in `docs/HARDWARE_VERIFICATION.md` show what a second
+board's checks would be.
 

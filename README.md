@@ -114,6 +114,15 @@ archive also holds the GDB and VS Code guides), or build it from source:
 cd host && cargo build --release      # host/target/release/backstep
 ```
 
+Each release archive, and its `SHA256SUMS`, is signed: GitHub attests
+that it was built by this repository's release workflow from the tagged
+commit (Sigstore, no key to trust beyond GitHub's). Check a download with
+the GitHub CLI before running it:
+
+```bash
+gh attestation verify backstep-v0.1.0-x86_64-unknown-linux-gnu.tar.gz --repo mohammed-yassin/Backstep
+```
+
 To record your own firmware, add the C99 recorder in `recorder/` to the
 build; `firmware/targets/` has complete examples for QEMU and the
 NUCLEO-F411RE. Debugging needs GDB with Arm support (`gdb-multiarch` or

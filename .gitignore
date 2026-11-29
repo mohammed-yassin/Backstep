@@ -3,6 +3,7 @@
 /firmware/build/
 /recorder/build/
 /examples/*/build/
+/site/
 
 # Editors and OS files
 .vscode/
