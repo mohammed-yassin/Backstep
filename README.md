@@ -21,6 +21,44 @@ watchpoint finds the store that did it. Walkthrough: [docs/GDB.md](docs/GDB.md).
 
 ---
 
+## Quick start: a first replay in 5 minutes
+
+You need [Rust](https://rustup.rs) (1.85 or newer) and Git. The
+repository comes with a firmware image and a recording of it failing, so
+there is no board, Arm toolchain or emulator to set up for this.
+
+<!-- quickstart: scripts/quickstart-test.py runs these commands as written -->
+```bash
+git clone https://github.com/mohammed-yassin/Backstep.git && cd Backstep
+cargo install --locked --path host/crates/backstep-cli   # builds backstep: a few minutes
+backstep replay examples/quickstart/firmware.elf examples/quickstart/crash.bsr
+backstep why examples/quickstart/firmware.elf examples/quickstart/crash.bsr g_rx.limit
+```
+<!-- /quickstart -->
+
+`replay` runs the recorded firmware again, instruction for instruction,
+and checks that it does exactly what it did when recorded. `why` asks who
+wrote `g_rx.limit` last. The answer is an interrupt handler overrunning
+a buffer:
+
+```text
+g_rx.limit (volatile uint32_t, 4 bytes at 0x20000014) at position 39058: 0x00000164
+last written:
+  position     33673  write by IRQ8 handler
+                      0x000001e2 in rx_isr at demo_overrun.c:81
+                      0x0000012c -> 0x00000164
+```
+
+Next:
+- Step backwards to that store in GDB
+  ([walkthrough](docs/GDB.md); it needs `gdb-multiarch`):
+  `gdb-multiarch examples/quickstart/firmware.elf -ex "target remote | backstep gdb --stdio examples/quickstart/firmware.elf examples/quickstart/crash.bsr"`,
+  then `continue` (to the end), `watch g_rx.limit` and `reverse-continue`.
+- Let an AI agent debug it: `backstep mcp examples/quickstart/firmware.elf examples/quickstart/crash.bsr`
+  ([guide](docs/MCP.md)).
+- Record your own firmware: [your STM32CubeIDE project](docs/CUBEIDE.md),
+  or the examples under [Building and testing](#building-and-testing).
+
 ## Why
 
 The hardest firmware bugs are the ones you can't reproduce: a HardFault
@@ -62,7 +100,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full design.
 | `host/` | Rust workspace: `backstep` CLI and `backstep-core` library |
 | `tools/` | Optional Clang pass for compile-time capture |
 | `firmware/` | Example and test firmware for QEMU and NUCLEO-F411RE |
-| `examples/` | An STM32CubeIDE project (STM32 HAL) with Backstep added |
+| `examples/` | The quick start's firmware and recording; an STM32CubeIDE project (STM32 HAL) with Backstep added |
 | `scripts/` | CI, QEMU and hardware-in-the-loop test scripts |
 | `docs/` | Roadmap, architecture, testing strategy, design decisions |
 
@@ -74,6 +112,15 @@ archive also holds the GDB and VS Code guides), or build it from source:
 
 ```bash
 cd host && cargo build --release      # host/target/release/backstep
+```
+
+Each release archive, and its `SHA256SUMS`, is signed: GitHub attests
+that it was built by this repository's release workflow from the tagged
+commit (Sigstore, no key to trust beyond GitHub's). Check a download with
+the GitHub CLI before running it:
+
+```bash
+gh attestation verify backstep-v0.1.0-x86_64-unknown-linux-gnu.tar.gz --repo mohammed-yassin/Backstep
 ```
 
 To record your own firmware, add the C99 recorder in `recorder/` to the

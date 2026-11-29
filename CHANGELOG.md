@@ -15,6 +15,14 @@ its format version, and the tools say when they cannot read it).
   checksums, and properties are checked (round trips, unchanged mkdbg
   readings, well-formed replies). It runs in CI on every commit
   ([ADR 0019](docs/adr/0019-v1-hardening.md)).
+- A quick start at the top of the README: four commands, from cloning to
+  `backstep why` naming the bug, on a firmware image and recording in
+  `examples/quickstart/`. No board, Arm toolchain or emulator needed; CI
+  checks it takes under 5 minutes.
+- Signed releases: each archive and `SHA256SUMS` carries a build
+  provenance attestation; check a download with `gh attestation verify`.
+- A documentation site, built from the repository's Markdown by
+  `scripts/docs-site.py`, which also fails CI on a broken link or anchor.
 - `backstep mcp`: a Model Context Protocol server for AI agents, on stdio.
   It has 9 read-only tools: a recording's summary, its interrupt and
   fault timeline, who wrote a variable, the state at any position, stepping

@@ -71,7 +71,7 @@ CLANG_FLAGS := --target=arm-none-eabi -mthumb -mcpu=cortex-m4 -mfloat-abi=soft \
                -fshort-enums \
                -ffunction-sections -fdata-sections
 
-.PHONY: all clean qemu-test cc-test irq-test snapshot-test replay-test replay-irq-test replay-irq-fp-test fp-probe-test replay-dma-test gdb-test why-test
+.PHONY: quickstart all clean qemu-test cc-test irq-test snapshot-test replay-test replay-irq-test replay-irq-fp-test fp-probe-test replay-dma-test gdb-test why-test
 all: $(QEMU_ELF) $(QEMU_TRAP) $(CMP_MPU) $(QEMU_IRQ) $(QEMU_IRQ0) $(QEMU_SNAP) $(QEMU_REPLAY) $(QEMU_REPLAY_IRQ) $(QEMU_REPLAY_IRQ_FP) $(QEMU_FLIGHT) $(QEMU_FLIGHT_FP) $(QEMU_FP_PROBE) $(QEMU_REPLAY_DMA) $(QEMU_DEMO) $(QEMU_DEMO_STACK) $(QEMU_DEMO_RACE) $(NUCLEO_ELF) $(NUCLEO_ELF:.elf=.bin) $(NUCLEO_ELF:.elf=.hex) \
      $(NUCLEO_TRAP) $(NUCLEO_TRAP:.elf=.bin) $(NUCLEO_EXCL) $(NUCLEO_EXCL:.elf=.bin) \
      $(NUCLEO_REC) $(NUCLEO_REC:.elf=.bin) $(NUCLEO_REC_IRQ) $(NUCLEO_REC_IRQ:.elf=.bin) \
@@ -171,6 +171,19 @@ $(BUILD)/qemu-mps2-an386/demo_%.elf: $(QEMU_DIR)/demo_%.c $(COMMON_SRC) $(RECORD
 	$(CC) $(CFLAGS) -I $(ROOT)/recorder/src $(LDFLAGS) -T $(QEMU_DIR)/link.ld \
 	    -Wl,-Map=$(@:.elf=.map) -o $@ $< $(COMMON_SRC) $(RECORD_SRC) -lgcc
 	$(SIZE) $@
+
+# The quick start's firmware (examples/quickstart): the overrun demo,
+# with the build directory left out of its debug information so that the
+# committed ELF names its sources relative to the repository
+# (firmware/targets/...). scripts/make-quickstart.sh records it.
+QUICKSTART := $(BUILD)/quickstart/demo_overrun.elf
+$(QUICKSTART): $(QEMU_DIR)/demo_overrun.c $(COMMON_SRC) $(RECORD_SRC) $(ROOT)/recorder/include/backstep_record.h $(ROOT)/recorder/include/backstep_irq.h $(QEMU_DIR)/link.ld common/qemu_test.h common/semihost.h
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -fdebug-prefix-map=$(abspath .)=firmware -I $(ROOT)/recorder/src $(LDFLAGS) -T $(QEMU_DIR)/link.ld \
+	    -o $@ $< $(COMMON_SRC) $(RECORD_SRC) -lgcc
+	$(SIZE) $@
+
+quickstart: $(QUICKSTART)
 
 # Needs the host tools: cargo build --release (in host/).
 replay-test: $(QEMU_REPLAY)

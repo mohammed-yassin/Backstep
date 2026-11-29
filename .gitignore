@@ -3,6 +3,7 @@
 /firmware/build/
 /recorder/build/
 /examples/*/build/
+/site/
 
 # Editors and OS files
 .vscode/
@@ -19,3 +20,5 @@ __pycache__/
 *.bsr
 # ...except the test fixtures (an ELF and the recordings made with it)
 !/host/crates/backstep-replay/tests/fixtures/*.bsr
+# ...and the quick start's recording
+!/examples/quickstart/*.bsr

@@ -23,6 +23,8 @@ run_rust() {
     (cd host && cargo test --locked)
     step "Rust: docs build without warnings"
     (cd host && RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps)
+    step "Docs site: builds; every link and heading anchor in the documentation resolves"
+    python3 scripts/docs-site.py
     # The seed comes from the commit, so each commit tries other inputs and
     # a failure is reproduced by running the same seed again.
     local seed
@@ -130,6 +132,8 @@ run_firmware() {
     step "FreeRTOS race: backstep why finds the lost update between two tasks and names them"
     python3 scripts/why-test.py --backstep host/target/release/backstep --firmware firmware/build/qemu-mps2-an386 \
         --rtos-race firmware/build/qemu-mps2-an386/rtos_race.elf
+    step "Quick start: the README's commands, building backstep from scratch, reach the first replay and the answer within 5 minutes; the committed demo still matches its source"
+    python3 scripts/quickstart-test.py --rerecord
     step "MCP: a scripted client, as a 2025-11-25 and a 2026-07-28 host, queries the timeline, asks who wrote a variable (the example bugs, the FreeRTOS race) and steps through a recording by instruction and by source line, every state and stop checked against the replay trace"
     python3 scripts/mcp-test.py --backstep host/target/release/backstep --firmware firmware/build/qemu-mps2-an386 \
         --rtos-elf firmware/build/qemu-mps2-an386/rtos_race.elf
