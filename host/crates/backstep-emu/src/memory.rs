@@ -129,10 +129,16 @@ pub struct WatchHit {
 }
 
 /// Little-endian memory made of non-overlapping regions.
+///
+/// Parts of a region can be marked as device ranges ([`Memory::add_device`]):
+/// the core's own loads and stores there go to the [`Bus`] (replay answers
+/// loads from DMA buffers from the recording), and the values they read or
+/// write are kept in the region as a shadow, for a debugger to see.
 #[derive(Debug, Clone, Default)]
 pub struct Memory {
     regions: Vec<Region>,
     watch: Watch,
+    devices: Vec<(u32, u32)>,
 }
 
 impl Memory {
@@ -293,6 +299,37 @@ impl Memory {
         n
     }
 
+    /// Mark `[base, base + len)` as a device range (see [`Memory`]).
+    pub fn add_device(&mut self, base: u32, len: u32) {
+        self.devices.push((base, base.saturating_add(len)));
+    }
+
+    /// The device ranges.
+    #[must_use]
+    pub fn devices(&self) -> &[(u32, u32)] {
+        &self.devices
+    }
+
+    /// Whether an access touches a device range.
+    #[must_use]
+    pub fn is_device(&self, address: u32, size: u8) -> bool {
+        let end = u64::from(address) + u64::from(size);
+        self.devices
+            .iter()
+            .any(|&(a, b)| u64::from(address) < u64::from(b) && end > u64::from(a))
+    }
+
+    /// Keep the value of a device access in the region under it (if any),
+    /// counting it as a watched access.
+    pub fn shadow(&mut self, address: u32, size: u8, value: u32, write: bool) {
+        if let Some((r, off)) = self.find(address, size) {
+            self.note(address, size, write);
+            for i in 0..size as usize {
+                self.regions[r].set_byte(off + i, (value >> (8 * i)) as u8);
+            }
+        }
+    }
+
     /// Write without counting as a watched access (the replay engine
     /// reproducing what the recorder's own code left in memory).
     pub fn poke(&mut self, address: u32, size: u8, value: u32) -> Option<bool> {
@@ -306,6 +343,31 @@ impl Memory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn device_ranges_keep_a_watched_shadow() {
+        let mut m = Memory::new();
+        m.add_region(0x2000_0000, 0x400, true);
+        m.add_device(0x2000_0100, 0x100);
+        assert!(m.is_device(0x2000_0100, 4));
+        assert!(m.is_device(0x2000_00FE, 4), "straddles the start");
+        assert!(m.is_device(0x2000_01FF, 1));
+        assert!(!m.is_device(0x2000_0200, 4));
+        assert!(!m.is_device(0x2000_00FC, 4));
+        m.watch(0x2000_0104, 4, WatchKind::Read);
+        m.shadow(0x2000_0104, 4, 0xCAFE_F00D, false);
+        assert_eq!(m.peek(0x2000_0104, 4), Some(0xCAFE_F00D));
+        assert_eq!(
+            m.take_watch_hit(),
+            Some(WatchHit {
+                address: 0x2000_0104,
+                size: 4,
+                write: false
+            })
+        );
+        m.shadow(0x3000_0000, 4, 1, true); // outside every region: ignored
+        assert_eq!(m.take_watch_hit(), None);
+    }
 
     #[test]
     fn little_endian_and_bounds() {

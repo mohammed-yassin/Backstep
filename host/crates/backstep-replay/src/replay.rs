@@ -251,8 +251,15 @@ impl fmt::Display for ReplayError {
 impl std::error::Error for ReplayError {}
 
 /// Answers peripheral loads from the recording.
+fn in_dma(dma: &[(u32, u32)], address: u32) -> bool {
+    dma.iter()
+        .any(|&(base, size)| address.wrapping_sub(base) < size)
+}
+
 struct ReplayBus<'a> {
     events: &'a [MmioEvent],
+    /// DMA buffers: trapped like peripherals.
+    dma: &'a [(u32, u32)],
     next: usize,
     pc: u32,
     instruction: u64,
@@ -332,7 +339,7 @@ impl Bus for ReplayBus<'_> {
             write: false,
         };
         let actual = (self.pc, address, size);
-        let peripheral = PERIPHERALS.contains(&address);
+        let peripheral = PERIPHERALS.contains(&address) || in_dma(self.dma, address);
         if !peripheral || !self.trapped {
             if PPB.contains(&address) || peripheral {
                 self.error = Some(ReplayError::UnrecordedLoad {
@@ -368,7 +375,13 @@ impl Bus for ReplayBus<'_> {
     }
 
     fn write(&mut self, address: u32, size: u8, _value: u32) -> Result<(), Fault> {
-        if PERIPHERALS.contains(&address) {
+        if in_dma(self.dma, address) {
+            // A store to a DMA buffer: the capture performed it on the
+            // chip, or the core did (at a priority the MPU does not trap);
+            // the emulator keeps the value as the buffer's shadow.
+            self.accesses += u32::from(self.trapped);
+            Ok(())
+        } else if PERIPHERALS.contains(&address) {
             // Stores are not recorded (replay does not need their effect);
             // a trapped one still ran the capture handler on the chip.
             self.stores += 1;
@@ -455,6 +468,11 @@ fn start(elf: &Elf, rec: &Recording, target: &Target) -> Result<Cpu, ReplayError
         memory
             .load(region.address, &region.bytes)
             .map_err(|_| ReplayError::Elf(format!("snapshot region {:#010x}", region.address)))?;
+    }
+    // DMA buffers: the core's accesses go to the replay bus, which answers
+    // loads from the recording, as the MPU trapped them on the chip.
+    for &(base, size) in &rec.dma {
+        memory.add_device(base, size);
     }
     // Recordings before format version 3 do not hold the floating-point
     // registers: with the FPU enabled, replay could not start from the
@@ -635,8 +653,17 @@ fn check_end(cpu: &Cpu, rec: &Recording, loads: usize, irqs: usize) -> Result<u3
     let cpu = &after;
     let mut crc = 0;
     for &(address, len) in &rec.end.regions {
+        // The DMA buffers' bytes count as zeros (the recorder's rule: the
+        // DMA controller may still be writing them).
         let bytes: Vec<u8> = (0..len)
-            .map(|i| cpu.memory.peek(address.wrapping_add(i), 1).unwrap_or(0) as u8)
+            .map(|i| {
+                let a = address.wrapping_add(i);
+                if in_dma(&rec.dma, a) {
+                    0
+                } else {
+                    cpu.memory.peek(a, 1).unwrap_or(0) as u8
+                }
+            })
             .collect();
         crc = update(crc, &bytes);
     }
@@ -741,6 +768,7 @@ impl<'r> Engine<'r> {
     fn bus(&self, m: &Machine) -> ReplayBus<'r> {
         ReplayBus {
             events: &self.rec.events,
+            dma: &self.rec.dma,
             next: m.loads,
             pc: m.cpu.r[15],
             instruction: m.n,

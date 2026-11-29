@@ -17,9 +17,10 @@ instruction (`recorder/src/thumb_ldst.c`), performs the access itself with
 the MPU briefly off, logs loads, applies writeback and IT-state advance,
 and resumes after the instruction. Accesses from interrupts at priority 0
 escalate to HardFault and are handled there. Anything it cannot emulate
-exactly (LDM/STM, LDRD/STRD, exclusives, decoder/MMFAR disagreement, a
-genuine fault) stops the core through `bs_mmio_trap_fatal()`; it never
-guesses.
+exactly (exclusives, floating-point loads, decoder/MMFAR disagreement,
+a genuine fault) stops the core through `bs_mmio_trap_fatal()`; it never
+guesses. LDM/STM and LDRD/STRD were added in M7 for DMA buffers
+([ADR 0013](0013-dma-buffers.md)).
 
 ### Option B: Clang pass (compile-time instrumentation)
 
@@ -76,6 +77,7 @@ Correctness tests (all in CI):
 - Peripheral accesses inside HardFault and NMI handlers are not captured
   (the MPU is bypassed there). Replay treats the first instruction of
   those handlers as an end of recording.
-- LDM/STM/LDRD/STRD to peripherals stop the core with a clear reason.
-  None of the tested code generates them for volatile register access;
-  if real firmware does, support is added with tests first.
+- LDREX/STREX and VLDR/VSTR to peripherals stop the core with a clear
+  reason. (LDM/STM and LDRD/STRD stopped it too until M7, which added
+  them, tested first, because code that reads a DMA buffer uses them:
+  [ADR 0013](0013-dma-buffers.md).)

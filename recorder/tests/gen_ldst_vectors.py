@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 OK, NOT_LDST, UNSUPPORTED, PC_OR_SP = 0, 1, 2, 3
-OFFSET, PRE, POST = 0, 1, 2
+OFFSET, PRE, POST, MULTIPLE = 0, 1, 2, 3
 
 
 @dataclass
@@ -42,6 +42,10 @@ class Vector:
     regoff: int = 0
     mode: int = OFFSET
     imm: int = 0
+    count: int = 1
+    rt2: int = 0
+    writeback: int = 0
+    reglist: int = 0
 
 
 OPS = {
@@ -110,13 +114,63 @@ def vectors() -> list[Vector]:
         Vector("ldr.w sp, [r0, #4]", PC_OR_SP),
         Vector("str.w sp, [r0, #4]", PC_OR_SP),
     ]
+    # Load and store multiple: registers ascending, lowest at the lowest
+    # address; IA starts at Rn, DB at Rn - 4n.
+    def mask(regs: list[int]) -> int:
+        return sum(1 << r for r in regs)
+
+    for regs in ([1, 2], [0, 7], [3], [0, 1, 2, 3, 4, 5, 6, 7]):
+        names = ", ".join(f"r{r}" for r in regs)
+        n = len(regs)
+        for ld in (0, 1):
+            op = "ldm" if ld else "stm"
+            base = 0 if 0 not in regs else 7 if 7 not in regs else None
+            if base is None:
+                continue
+            out.append(Vector(f"{op} r{base}!, {{{names}}}", OK, 2, ld, 4, rn=base, mode=MULTIPLE,
+                              count=n, writeback=1, reglist=mask(regs)))
+    # 16-bit LDM with the base in the list: no writeback.
+    out.append(Vector("ldm r2, {r1, r2, r3}", OK, 2, 1, 4, rn=2, mode=MULTIPLE, count=3,
+                      reglist=mask([1, 2, 3])))
+    for regs, base in (([1, 2], 9), ([0, 8, 12], 9), ([4, 5, 6, 7, 8, 9, 10, 11], 0), ([3, 14], 9),
+                       ([0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 14], 9)):
+        names = ", ".join(f"r{r}" for r in regs)
+        n = len(regs)
+        for ld in (0, 1):
+            for wb in (0, 1):
+                for db in (0, 1):
+                    op = ("ldm" if ld else "stm") + ("db" if db else "ia")
+                    out.append(Vector(f"{op}.w r{base}{'!' if wb else ''}, {{{names}}}", OK, 4, ld, 4,
+                                      rn=base, mode=MULTIPLE, imm=-4 * n if db else 0, count=n,
+                                      writeback=wb, reglist=mask(regs)))
+    # Load and store dual, immediate offset, every addressing mode.
+    for ld in (0, 1):
+        op = "ldrd" if ld else "strd"
+        for rt, rt2, rn in [(0, 1, 2), (8, 9, 10), (14, 3, 12), (5, 4, 6)]:
+            for imm in (0, 4, 1020):
+                out.append(Vector(f"{op} r{rt}, r{rt2}, [r{rn}, #{imm}]", OK, 4, ld, 4, rt=rt, rn=rn,
+                                  imm=imm, count=2, rt2=rt2))
+                out.append(Vector(f"{op} r{rt}, r{rt2}, [r{rn}, #-{imm}]!", OK, 4, ld, 4, rt=rt, rn=rn,
+                                  mode=PRE, imm=-imm, count=2, rt2=rt2))
+                out.append(Vector(f"{op} r{rt}, r{rt2}, [r{rn}], #{imm}", OK, 4, ld, 4, rt=rt, rn=rn,
+                                  mode=POST, imm=imm, count=2, rt2=rt2))
+    out += [
+        Vector("ldmia.w sp!, {r4, r5}", PC_OR_SP),
+        Vector("stmdb sp!, {r4, r5}", PC_OR_SP),
+        Vector("pop.w {r4, r5, r6}", PC_OR_SP),
+        Vector("ldrd r0, r1, [sp, #8]", PC_OR_SP),
+        Vector("ldrd r0, r1, [pc, #8]", PC_OR_SP),
+    ]
     # Load/store forms we deliberately do not emulate (reported, never guessed).
     out += [
-        Vector("ldm r0!, {r1, r2}", UNSUPPORTED),
-        Vector("stm r0!, {r1, r2}", UNSUPPORTED),
-        Vector("ldm.w r0, {r1, r2, r8}", UNSUPPORTED),
-        Vector("ldrd r0, r1, [r2, #8]", UNSUPPORTED),
-        Vector("strd r0, r1, [r2, #8]", UNSUPPORTED),
+        Vector("ldm.w r0, {r1, r2, pc}", UNSUPPORTED),       # a branch
+        Vector(".inst.w 0xE8B10006", UNSUPPORTED),  # ldm.w r1!, {r1, r2}: base listed, writeback
+        Vector(".inst.w 0xE8900002", UNSUPPORTED),  # ldm.w r0, {r1}: one register
+        Vector(".inst.w 0xE8902006", UNSUPPORTED),  # ldm.w r0, {r1, r2, sp}
+        Vector(".inst.n 0xC106", UNSUPPORTED),      # stm r1!, {r1, r2}: stores an UNKNOWN value
+        Vector(".inst.w 0xE9D00000", UNSUPPORTED),  # ldrd r0, r0, [r0]
+        Vector(".inst.w 0xE8F00200", UNSUPPORTED),  # ldrd r0, r2, [r0], #0: writeback to Rt
+        Vector(".inst.w 0xE9C0D200", UNSUPPORTED),  # strd sp, r2, [r0]
         Vector("ldrex r0, [r1]", UNSUPPORTED),
         Vector("strex r0, r2, [r1]", UNSUPPORTED),
         # Writeback with Rn == Rt is UNPREDICTABLE; gas refuses it, so emit raw.
@@ -184,7 +238,7 @@ def main() -> int:
         rows.append(
             f'    {{"{v.asm}", 0x{hw1:04X}u, 0x{hw2:04X}u, {v.status}, {v.length}, '
             f"{v.is_load}, {v.size}, {v.sign}, {v.rt}, {v.rn}, {v.rm}, {v.shift}, "
-            f"{v.regoff}, {v.mode}, {v.imm}}},"
+            f"{v.regoff}, {v.mode}, {v.imm}, {v.count}, {v.rt2}, {v.writeback}, 0x{v.reglist:04X}}},"
         )
     Path(args.output).parent.mkdir(parents=True, exist_ok=True)
     Path(args.output).write_text(

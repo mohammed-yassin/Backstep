@@ -43,7 +43,7 @@ replayed into a plausible-looking false history.
 **The file** (little-endian `u32`s):
 
 ```text
-header   "BSRC", version 3, header size 16, chunk count 6
+header   "BSRC", version 4, header size 16, chunk count 7
 chunk    type (4 ASCII bytes), payload length, payload, CRC-32 of the payload
   TGTD   target id, CRC-32 of the firmware image, image start, image length
   SNAP   the snapshot exactly as ADR 0005 defines it (header with its own
@@ -58,8 +58,10 @@ chunk    type (4 ASCII bytes), payload length, payload, CRC-32 of the payload
   FPUS   the floating-point state at the start and at the end, 148 bytes
          each (struct bs_fp_state: valid, S0-S31, FPSCR, FPCCR, FPCAR,
          FPDSCR; all zero where the FPU was not accessible)
+  DMAR   the DMA buffers (ADR 0013): count (at most 4), then base and size
+         of each (a naturally aligned power of two, at least 32 bytes)
   END    end registers (struct bs_cpu_state), RAM CRC-32, region count,
-         the regions checksummed
+         the regions checksummed (the DMA buffers' bytes count as zeros)
 trailer  CRC-32 of every byte before it
 ```
 
@@ -70,7 +72,8 @@ fixed in number and order for a version. Version 1 (M3) has no IRQS
 chunk; replay still reads it, as a recording without interrupts.
 Version 2 (M4) has no FPUS chunk and shorter interrupt events; replay
 reads it as a recording without floating-point state, and refuses it if
-its snapshot has the FPU enabled.
+its snapshot has the FPU enabled. Version 3 has no DMAR chunk; replay
+reads it as a recording without DMA buffers.
 
 **The self-check** has two layers:
 

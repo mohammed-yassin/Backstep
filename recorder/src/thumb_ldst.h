@@ -1,6 +1,8 @@
 /*
  * Decoder for the Thumb / Thumb-2 load and store instructions that can
- * access a peripheral register.
+ * access a peripheral register or a DMA buffer: loads and stores of one
+ * item, LDM/STM (16- and 32-bit, increment after and decrement before)
+ * and LDRD/STRD (immediate offset).
  *
  * Used by the MPU trap (mpu_trap.c): when a load or store to the peripheral
  * region faults, the handler decodes the faulting instruction with this
@@ -27,6 +29,9 @@ enum bs_ldst_base_mode {
     BS_ADDR_OFFSET,         /* address = Rn + offset, Rn unchanged */
     BS_ADDR_PRE_INDEX,      /* address = Rn + offset, then Rn = address */
     BS_ADDR_POST_INDEX,     /* address = Rn, then Rn = Rn + offset */
+    BS_ADDR_MULTIPLE,       /* LDM/STM: address = Rn + offset (0 or
+                               -4 * count), then Rn += wb_offset if
+                               writeback */
 };
 
 struct bs_ldst {
@@ -41,6 +46,16 @@ struct bs_ldst {
     uint8_t offset_is_register;
     uint8_t mode;           /* enum bs_ldst_base_mode */
     int32_t imm;            /* signed immediate offset (if not register) */
+    /* Several words (LDM/STM, LDRD/STRD): count words at consecutive
+     * addresses from the one bs_ldst_address() gives, size 4. LDRD/STRD
+     * transfer rt then rt2; LDM/STM the registers of reglist in
+     * ascending order (lowest register at the lowest address). For one
+     * item: count 1, reglist 0. */
+    uint8_t count;
+    uint8_t rt2;            /* LDRD/STRD second register */
+    uint8_t writeback;      /* LDM/STM: Rn is updated */
+    uint16_t reglist;       /* LDM/STM registers */
+    int32_t wb_offset;      /* LDM/STM: +4 * count or -4 * count */
 };
 
 /*

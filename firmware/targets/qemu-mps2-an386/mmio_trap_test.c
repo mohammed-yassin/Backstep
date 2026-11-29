@@ -10,12 +10,16 @@
  *     value and PC, and stores reach the peripheral,
  *   - captures work from interrupts at any priority (MemManage directly,
  *     or escalated to HardFault at priority 0),
- *   - an unsupported form (LDM) stops the core instead of being guessed.
+ *   - LDM/STM and LDRD/STRD (M7, for DMA buffers) on a trapped RAM
+ *     window: the same registers, writeback and memory as untrapped, one
+ *     log entry per word inside the window, in address order,
+ *   - an unsupported form (LDREX) stops the core instead of being guessed.
  * It also measures the cost of a trapped load (run QEMU with -icount).
  *
  * SPDX-License-Identifier: MIT
  */
 #include <stdint.h>
+#include <string.h>
 
 #include "backstep_mmio.h"
 #include "qemu_test.h"
@@ -51,7 +55,17 @@ void st16_word_imm(uint32_t base, uint32_t value);
 void st16_byte_imm(uint32_t base, uint32_t value);
 void st32_half_imm(uint32_t base, uint32_t value);
 uint32_t st32_post_index(uint32_t base, uint32_t value);
-void ldm_from_peripheral(uint32_t base);
+void ldrex_from_peripheral(uint32_t base);
+void m_ldm16_wb(uint32_t base, uint32_t *out);
+void m_ldm16_base_listed(uint32_t base, uint32_t *out);
+void m_ldm32_ia(uint32_t base, uint32_t *out);
+void m_ldmdb32_wb(uint32_t base, uint32_t *out);
+void m_ldrd_pre(uint32_t base, uint32_t *out);
+void m_ldrd_neg(uint32_t base, uint32_t *out);
+void m_stm16_wb(uint32_t base, uint32_t *out);
+void m_stmdb32_wb(uint32_t base, uint32_t *out);
+void m_stm32_ia(uint32_t base, uint32_t *out);
+void m_strd_post(uint32_t base, uint32_t *out);
 
 /* The trap's fault handlers take over the MemManage and HardFault vectors. */
 __attribute__((naked)) void MemManage_Handler(void)
@@ -88,7 +102,7 @@ void bs_mmio_trap_fatal(uint32_t pc, uint32_t reason)
         bs_mmio_trap_disable();
         test_check(1, reason == BS_MMIO_FATAL_REAL_FAULT
                           ? "genuine fault is not mistaken for a trap"
-                          : "unsupported LDM stops the core");
+                          : "unsupported LDREX stops the core");
         test_finish();
     }
     bs_mmio_trap_disable();
@@ -302,6 +316,92 @@ static void test_store_forms(void)
     test_check_eq(stores, 4u, "every store counted");
 }
 
+/* Several words per instruction, against the same code untrapped. The
+ * first word accessed is at base + first (first < 0 for decrement
+ * before); base may lie below the window, so some words are outside. */
+struct multi_case {
+    const char *name;
+    void (*fn)(uint32_t base, uint32_t *out);
+    int32_t base;  /* relative to the window */
+    int32_t first; /* first word accessed, relative to base */
+    uint32_t words;
+    int is_load;
+};
+
+static const struct multi_case k_multi[] = {
+    {"ldmia r0!, {r2, r3} (16-bit)", m_ldm16_wb, 0x40, 0, 2, 1},
+    {"ldm r2, {r2, r3} (base listed: no writeback)", m_ldm16_base_listed, 0x40, 0, 2, 1},
+    {"ldmia.w r0, {r2-r4, r12, lr}", m_ldm32_ia, 0x40, 0, 5, 1},
+    {"ldmia.w from below the window into it", m_ldm32_ia, -8, 0, 5, 1},
+    {"ldmdb r0!, {r2, r3, r12}", m_ldmdb32_wb, 0x40, -12, 3, 1},
+    {"ldrd r2, r3, [r0, #8]!", m_ldrd_pre, 0x40, 8, 2, 1},
+    {"ldrd r3, r2, [r0, #-8]", m_ldrd_neg, 0x40, -8, 2, 1},
+    {"stmia r0!, {r2, r3} (16-bit)", m_stm16_wb, 0x80, 0, 2, 0},
+    {"stmdb r0!, {r2, r3, r12}", m_stmdb32_wb, 0x80, -12, 3, 0},
+    {"stmia.w r0, {r2, r3, lr}", m_stm32_ia, 0x80, 0, 3, 0},
+    {"stmia.w from below the window into it", m_stm32_ia, -4, 0, 3, 0},
+    {"strd r2, r3, [r0], #8", m_strd_post, 0x80, 0, 2, 0},
+};
+
+static void fill_window(void)
+{
+    volatile uint32_t *w = (volatile uint32_t *)(RAM_WINDOW - 64u);
+    uint32_t i;
+    for (i = 0; i < 128u; ++i) {
+        w[i] = 0xC0DE0000u + i * 0x00010101u;
+    }
+}
+
+static void test_multiple_forms(void)
+{
+    unsigned c, i;
+    for (c = 0; c < sizeof k_multi / sizeof k_multi[0]; ++c) {
+        const struct multi_case *m = &k_multi[c];
+        uint32_t base = RAM_WINDOW + (uint32_t)m->base;
+        uint32_t first = base + (uint32_t)m->first;
+        uint32_t plain[8] = {0}, trapped[8] = {0}, mem_plain[8], mem_trapped[8];
+        uint32_t loads_before, stores_before, in_window = 0u, pc = 0u;
+        int logged = 1;
+
+        bs_mmio_trap_disable();
+        fill_window();
+        m->fn(base, plain);
+        for (i = 0; i < m->words; ++i) {
+            mem_plain[i] = *(volatile uint32_t *)(first + 4u * i);
+            in_window += first + 4u * i >= RAM_WINDOW;
+        }
+        fill_window();
+        (void)bs_mmio_trap_enable_region(g_log, LOG_CAPACITY, RAM_WINDOW, RAM_WINDOW_LOG2);
+        loads_before = bs_mmio_trap_stats()->loads;
+        stores_before = bs_mmio_trap_stats()->stores;
+        m->fn(base, trapped);
+        if (m->is_load) {
+            logged = bs_mmio_trap_stats()->loads == loads_before + in_window;
+            for (i = 0; logged && i < in_window; ++i) {
+                const struct bs_mmio_event *e = &g_log[loads_before + i];
+                uint32_t a = first + 4u * (m->words - in_window + i);
+                logged = e->address == a && e->size == 4u &&
+                         e->value == *(volatile uint32_t *)a && (i == 0u || e->pc == pc);
+                pc = e->pc;
+            }
+        } else {
+            logged = bs_mmio_trap_stats()->stores == stores_before + in_window &&
+                     bs_mmio_trap_stats()->loads == loads_before;
+        }
+        bs_mmio_trap_disable();
+        for (i = 0; i < m->words; ++i) {
+            mem_trapped[i] = *(volatile uint32_t *)(first + 4u * i);
+        }
+
+        test_check(memcmp(plain, trapped, sizeof plain) == 0 &&
+                       memcmp(mem_plain, mem_trapped, 4u * m->words) == 0,
+                   m->name);
+        test_check(logged && in_window > 0u,
+                   m->is_load ? "  ...each word in the window logged once, in order"
+                              : "  ...each word in the window stored once");
+    }
+}
+
 static void test_interrupts(uint32_t priority, const char *name)
 {
     const volatile struct bs_mmio_trap_stats *st = bs_mmio_trap_stats();
@@ -411,6 +511,7 @@ int main(void)
 
     test_load_forms();
     test_store_forms();
+    test_multiple_forms();
 
     (void)bs_mmio_trap_enable(g_log, LOG_CAPACITY);
     st = bs_mmio_trap_stats();
@@ -427,9 +528,9 @@ int main(void)
     test_check_eq((uint32_t)bs_mmio_trap_enable(g_log, LOG_CAPACITY), 0u,
                   "trap re-enabled");
     g_expect_fatal = BS_MMIO_FATAL_UNSUPPORTED_INSN;
-    ldm_from_peripheral(TIMER0_BASE);
+    ldrex_from_peripheral(TIMER0_BASE);
     bs_mmio_trap_disable();
-    test_check(0, "unsupported-ldm-stops-the-core");
+    test_check(0, "unsupported-ldrex-stops-the-core");
     test_finish();
     return 0;
 }

@@ -47,6 +47,9 @@ static uint32_t s_capacity BS_STATE;
 static uint32_t s_region_base BS_STATE;
 static uint32_t s_region_size BS_STATE;
 static volatile struct bs_mmio_trap_stats s_stats BS_STATE;
+/* DMA buffers (bs_mmio_trap_dma_regions): MPU regions 1 and up. */
+static struct bs_dma_region s_dma[BS_DMA_REGIONS_MAX] BS_STATE;
+static uint32_t s_dma_count BS_STATE;
 
 static inline void barrier(void)
 {
@@ -89,12 +92,113 @@ static void stop_core(uint32_t pc, uint32_t reason)
 
 static int in_trap_region(uint32_t addr)
 {
-    return (addr - s_region_base) < s_region_size;
+    uint32_t i;
+    if ((addr - s_region_base) < s_region_size) {
+        return 1;
+    }
+    for (i = 0; i < s_dma_count; ++i) {
+        if ((addr - s_dma[i].base) < s_dma[i].size) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static inline void log_load(uint32_t addr, uint32_t value, uint32_t pc, uint32_t size)
+{
+    uint32_t n = s_stats.loads;
+    if (n < s_capacity) {
+        s_log[n].address = addr;
+        s_log[n].value = value;
+        s_log[n].pc = pc;
+        s_log[n].size = (uint8_t)size;
+        s_log[n].reserved[0] = 0u; /* recordings store the whole word */
+        s_log[n].reserved[1] = 0u;
+        s_log[n].reserved[2] = 0u;
+    } else {
+        s_stats.dropped++;
+    }
+    s_stats.loads = n + 1u;
 }
 
 /*
- * Emulate the faulting peripheral access. Returns 1 if handled, 0 if the
- * fault was not ours (caller then treats it as a real fault).
+ * LDM/STM and LDRD/STRD (DMA buffers, M7): several words, in address
+ * order. Kept apart from the single-access path, which every peripheral
+ * access takes, so that path stays as short as it was.
+ */
+static __attribute__((noinline)) void handle_multiple(uint32_t *frame, uint32_t *callee,
+                                                      const struct bs_ldst *insn,
+                                                      uint32_t fault_addr)
+{
+    uint32_t pc = frame[F_PC];
+    uint32_t *rn = reg_slot(frame, callee, insn->rn), *slots[15];
+    uint32_t addr, new_rn, values[15];
+    uint32_t ctrl, k, r;
+
+    if (insn->mode == BS_ADDR_MULTIPLE) {
+        for (k = 0, r = 0; r < 15u; ++r) {
+            if ((insn->reglist >> r) & 1u) {
+                slots[k++] = reg_slot(frame, callee, r);
+            }
+        }
+    } else {
+        slots[0] = reg_slot(frame, callee, insn->rt);
+        slots[1] = reg_slot(frame, callee, insn->rt2);
+    }
+    if (rn == 0) {
+        stop_core(pc, BS_MMIO_FATAL_UNSUPPORTED_INSN);
+    }
+    for (k = 0; k < insn->count; ++k) {
+        if (slots[k] == 0) {
+            stop_core(pc, BS_MMIO_FATAL_UNSUPPORTED_INSN);
+        }
+    }
+    bs_ldst_address(insn, *rn, *rn, &addr, &new_rn);
+    /* The hardware reports the first word that faulted. */
+    if ((fault_addr - addr) >= 4u * insn->count || (fault_addr & 3u) != (addr & 3u)) {
+        stop_core(pc, BS_MMIO_FATAL_ADDRESS_MISMATCH);
+    }
+
+    ctrl = MPU_CTRL;
+    MPU_CTRL = 0u;
+    barrier();
+    for (k = 0; k < insn->count; ++k) {
+        volatile uint32_t *a = (volatile uint32_t *)(addr + 4u * k);
+        if (insn->is_load) {
+            values[k] = *a;
+        } else {
+            *a = *slots[k];
+        }
+    }
+    MPU_CTRL = ctrl;
+    barrier();
+
+    for (k = 0; k < insn->count; ++k) {
+        uint32_t a = addr + 4u * k;
+        if (!in_trap_region(a)) {
+            continue; /* ordinary memory: replay reads it itself */
+        }
+        if (insn->is_load) {
+            log_load(a, values[k], pc, 4u);
+        } else {
+            s_stats.stores++;
+        }
+    }
+    /* Writeback before the loaded registers (the decoder rejects
+     * writeback to a loaded register; a 16-bit LDM with its base listed
+     * has no writeback). */
+    *rn = new_rn;
+    if (insn->is_load) {
+        for (k = 0; k < insn->count; ++k) {
+            *slots[k] = values[k];
+        }
+    }
+}
+
+/*
+ * Emulate the faulting access: a peripheral register or a DMA buffer.
+ * Returns 1 if handled, 0 if the fault was not ours (caller then treats
+ * it as a real fault).
  */
 static int handle(uint32_t *frame, uint32_t *callee)
 {
@@ -117,65 +221,58 @@ static int handle(uint32_t *frame, uint32_t *callee)
                        &insn) != BS_LDST_OK) {
         stop_core(pc, BS_MMIO_FATAL_UNSUPPORTED_INSN);
     }
-    rt = reg_slot(frame, callee, insn.rt);
-    rn = reg_slot(frame, callee, insn.rn);
-    rm = insn.offset_is_register ? reg_slot(frame, callee, insn.rm) : rn;
-    if (rt == 0 || rn == 0 || rm == 0) {
-        stop_core(pc, BS_MMIO_FATAL_UNSUPPORTED_INSN);
-    }
-    bs_ldst_address(&insn, *rn, *rm, &addr, &new_rn);
-    if (addr != fault_addr) {
-        /* Decoder and hardware disagree: never guess. */
-        stop_core(pc, BS_MMIO_FATAL_ADDRESS_MISMATCH);
-    }
-
-    /* Perform the access with the MPU off, exactly once, at its size. */
-    ctrl = MPU_CTRL;
-    MPU_CTRL = 0u;
-    barrier();
-    if (insn.is_load) {
-        switch (insn.size) {
-        case 1: value = *(volatile uint8_t *)addr; break;
-        case 2: value = *(volatile uint16_t *)addr; break;
-        default: value = *(volatile uint32_t *)addr; break;
-        }
+    if (insn.count != 1u) {
+        handle_multiple(frame, callee, &insn, fault_addr);
     } else {
-        switch (insn.size) {
-        case 1: *(volatile uint8_t *)addr = (uint8_t)*rt; break;
-        case 2: *(volatile uint16_t *)addr = (uint16_t)*rt; break;
-        default: *(volatile uint32_t *)addr = *rt; break;
+        rt = reg_slot(frame, callee, insn.rt);
+        rn = reg_slot(frame, callee, insn.rn);
+        rm = insn.offset_is_register ? reg_slot(frame, callee, insn.rm) : rn;
+        if (rt == 0 || rn == 0 || rm == 0) {
+            stop_core(pc, BS_MMIO_FATAL_UNSUPPORTED_INSN);
         }
-    }
-    MPU_CTRL = ctrl;
-    barrier();
+        bs_ldst_address(&insn, *rn, *rm, &addr, &new_rn);
+        if (addr != fault_addr) {
+            /* Decoder and hardware disagree: never guess. */
+            stop_core(pc, BS_MMIO_FATAL_ADDRESS_MISMATCH);
+        }
 
-    if (insn.is_load) {
-        uint32_t n = s_stats.loads;
-        if (n < s_capacity) {
-            s_log[n].address = addr;
-            s_log[n].value = value;
-            s_log[n].pc = pc;
-            s_log[n].size = insn.size;
-            s_log[n].reserved[0] = 0u; /* recordings store the whole word */
-            s_log[n].reserved[1] = 0u;
-            s_log[n].reserved[2] = 0u;
+        /* Perform the access with the MPU off, exactly once, at its size. */
+        ctrl = MPU_CTRL;
+        MPU_CTRL = 0u;
+        barrier();
+        if (insn.is_load) {
+            switch (insn.size) {
+            case 1: value = *(volatile uint8_t *)addr; break;
+            case 2: value = *(volatile uint16_t *)addr; break;
+            default: value = *(volatile uint32_t *)addr; break;
+            }
         } else {
-            s_stats.dropped++;
+            switch (insn.size) {
+            case 1: *(volatile uint8_t *)addr = (uint8_t)*rt; break;
+            case 2: *(volatile uint16_t *)addr = (uint16_t)*rt; break;
+            default: *(volatile uint32_t *)addr = *rt; break;
+            }
         }
-        s_stats.loads = n + 1u;
-        if (insn.sign_extend) {
-            value = insn.size == 1u ? (uint32_t)(int32_t)(int8_t)value
-                                    : (uint32_t)(int32_t)(int16_t)value;
-        }
-    } else {
-        s_stats.stores++;
-    }
+        MPU_CTRL = ctrl;
+        barrier();
 
-    /* Writeback happens before the load result, matching the hardware
-     * when Rn != Rt (Rn == Rt with writeback is rejected by the decoder). */
-    *rn = new_rn;
-    if (insn.is_load) {
-        *rt = value;
+        if (insn.is_load) {
+            log_load(addr, value, pc, insn.size);
+            if (insn.sign_extend) {
+                value = insn.size == 1u ? (uint32_t)(int32_t)(int8_t)value
+                                        : (uint32_t)(int32_t)(int16_t)value;
+            }
+        } else {
+            s_stats.stores++;
+        }
+
+        /* Writeback happens before the load result, matching the hardware
+         * when Rn != Rt (Rn == Rt with writeback is rejected by the
+         * decoder). */
+        *rn = new_rn;
+        if (insn.is_load) {
+            *rt = value;
+        }
     }
     frame[F_PC] = pc + insn.length;
     frame[F_XPSR] = bs_xpsr_it_advance(frame[F_XPSR]);
@@ -273,6 +370,7 @@ int bs_mmio_trap_enable_region(struct bs_mmio_event *log, uint32_t capacity,
     }
     s_log = log;
     s_capacity = capacity;
+    s_dma_count = 0u;
     s_region_base = base;
     s_region_size = size;
     s_stats.loads = 0u;
@@ -300,12 +398,59 @@ int bs_mmio_trap_enable(struct bs_mmio_event *log, uint32_t capacity)
     return bs_mmio_trap_enable_region(log, capacity, BS_MMIO_REGION_BASE, 29u);
 }
 
-void bs_mmio_trap_disable(void)
+static int valid_region(uint32_t base, uint32_t size)
 {
+    return size >= 32u && (size & (size - 1u)) == 0u && (base & (size - 1u)) == 0u;
+}
+
+static uint32_t log2_of(uint32_t size)
+{
+    uint32_t n = 0u;
+    while ((1u << n) < size) {
+        n++;
+    }
+    return n;
+}
+
+int bs_mmio_trap_dma(const struct bs_dma_region *regions, uint32_t n)
+{
+    uint32_t i;
+
+    if (n > BS_DMA_REGIONS_MAX || ((MPU_TYPE >> 8) & 0xFFu) < n + 1u) {
+        return -1;
+    }
+    for (i = 0; i < n; ++i) {
+        if (!valid_region(regions[i].base, regions[i].size)) {
+            return -1;
+        }
+    }
     MPU_CTRL = 0u;
     barrier();
-    MPU_RNR = 0u;
-    MPU_RASR = 0u;
+    for (i = 0; i < n; ++i) {
+        s_dma[i] = regions[i];
+        /* Higher-numbered regions take precedence; these do not overlap
+         * region 0 (peripherals) anyway. */
+        MPU_RNR = i + 1u;
+        MPU_RBAR = regions[i].base | (1u << 4) /* VALID */ | (i + 1u);
+        MPU_RASR = TRAP_RASR_ATTR | ((log2_of(regions[i].size) - 1u) << 1);
+    }
+    s_dma_count = n;
+    MPU_CTRL = MPU_CTRL_ENABLE | MPU_CTRL_PRIVDEFENA;
+    barrier();
+    return 0;
+}
+
+void bs_mmio_trap_disable(void)
+{
+    uint32_t i;
+
+    MPU_CTRL = 0u;
+    barrier();
+    for (i = 0; i <= s_dma_count && i <= BS_DMA_REGIONS_MAX; ++i) {
+        MPU_RNR = i;
+        MPU_RASR = 0u;
+    }
+    s_dma_count = 0u;
     barrier();
 }
 

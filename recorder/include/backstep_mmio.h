@@ -74,6 +74,28 @@ int bs_mmio_trap_enable(struct bs_mmio_event *log, uint32_t capacity);
 int bs_mmio_trap_enable_region(struct bs_mmio_event *log, uint32_t capacity,
                                uint32_t base, uint32_t size_log2);
 
+/*
+ * DMA buffers (M7): RAM that a DMA controller writes behind the CPU's
+ * back. While capture is on, every CPU access to one is trapped like a
+ * peripheral access, and loads are logged, so replay reads what the CPU
+ * read. A region is 2^n bytes (n >= 5) aligned to its size, as the MPU
+ * requires.
+ */
+#define BS_DMA_REGIONS_MAX 4u
+
+struct bs_dma_region {
+    uint32_t base;
+    uint32_t size;
+};
+
+/*
+ * Trap the DMA buffers too (MPU regions 1 to n), from now until
+ * bs_mmio_trap_disable(). Capture must be enabled. Returns -1 (and traps
+ * none) if n > BS_DMA_REGIONS_MAX, the MPU has too few regions, or a
+ * region is not a naturally aligned power of two of at least 32 bytes.
+ */
+int bs_mmio_trap_dma(const struct bs_dma_region *regions, uint32_t n);
+
 /* Stop capturing and restore normal peripheral access. */
 void bs_mmio_trap_disable(void);
 
@@ -82,7 +104,7 @@ const volatile struct bs_mmio_trap_stats *bs_mmio_trap_stats(void);
 
 /* Reasons passed to bs_mmio_trap_fatal(). */
 enum bs_mmio_fatal_reason {
-    BS_MMIO_FATAL_UNSUPPORTED_INSN = 1, /* e.g. LDM/LDRD to a peripheral */
+    BS_MMIO_FATAL_UNSUPPORTED_INSN = 1, /* e.g. LDREX or VLDR to a peripheral */
     BS_MMIO_FATAL_ADDRESS_MISMATCH = 2, /* decoder vs MMFAR disagree */
     BS_MMIO_FATAL_REAL_FAULT = 3,       /* a fault that is not ours */
 };

@@ -20,6 +20,7 @@ struct ldst_vector {
     uint16_t hw1, hw2;
     int status, length, is_load, size, sign, rt, rn, rm, shift, regoff, mode;
     int imm;
+    int count, rt2, writeback, reglist;
 };
 
 #include "ldst_vectors.h"
@@ -62,6 +63,10 @@ static void test_assembler_vectors(void)
                "%s: len %u load %u size %u sign %u rt %u rn %u reg %u mode %u",
                v->asm_text, d.length, d.is_load, d.size, d.sign_extend, d.rt,
                d.rn, d.offset_is_register, d.mode);
+        EXPECT(d.count == v->count && d.writeback == v->writeback &&
+                   d.reglist == v->reglist && (v->count != 2 || d.rt2 == v->rt2),
+               "%s: count %u rt2 %u writeback %u reglist %04X", v->asm_text,
+               d.count, d.rt2, d.writeback, d.reglist);
         if (v->regoff) {
             EXPECT(d.rm == v->rm && d.shift == v->shift, "%s: rm %u shift %u",
                    v->asm_text, d.rm, d.shift);
@@ -103,6 +108,23 @@ static void test_address_modes(void)
     bs_ldst_address(&d, 0x40020000u, 5u, &addr, &rn);
     EXPECT(addr == 0x40020014u && rn == 0x40020000u, "reg lsl2: %08lX",
            (unsigned long)addr);
+
+    /* LDMDB r?, {3 registers}! and LDMIA without writeback. */
+    memset(&d, 0, sizeof d);
+    d.mode = BS_ADDR_MULTIPLE;
+    d.count = 3;
+    d.imm = -12;
+    d.wb_offset = -12;
+    d.writeback = 1;
+    bs_ldst_address(&d, 0x20000100u, 0, &addr, &rn);
+    EXPECT(addr == 0x200000F4u && rn == 0x200000F4u, "db!: %08lX %08lX",
+           (unsigned long)addr, (unsigned long)rn);
+    d.imm = 0;
+    d.wb_offset = 12;
+    d.writeback = 0;
+    bs_ldst_address(&d, 0x20000100u, 0, &addr, &rn);
+    EXPECT(addr == 0x20000100u && rn == 0x20000100u, "ia: %08lX %08lX",
+           (unsigned long)addr, (unsigned long)rn);
 }
 
 /* Reference ITAdvance on the 8-bit ITSTATE value. */
@@ -148,7 +170,24 @@ static void check_consistent(uint16_t hw1, uint16_t hw2)
            "%04X %04X regs rt %u rn %u", hw1, hw2, d.rt, d.rn);
     EXPECT(!(d.sign_extend && (!d.is_load || d.size == 4u)), "%04X %04X sign",
            hw1, hw2);
-    EXPECT(d.mode <= BS_ADDR_POST_INDEX, "%04X %04X mode", hw1, hw2);
+    EXPECT(d.mode <= BS_ADDR_MULTIPLE, "%04X %04X mode", hw1, hw2);
+    if (d.mode == BS_ADDR_MULTIPLE) {
+        unsigned n = 0, r;
+        for (r = 0; r < 16u; ++r) {
+            n += (d.reglist >> r) & 1u;
+        }
+        EXPECT(d.size == 4u && n == d.count && n >= 1u &&
+                   (d.reglist & 0xA000u) == 0u &&
+                   d.wb_offset == (d.imm < 0 ? -4 : 4) * (int32_t)n &&
+                   !(d.writeback && ((d.reglist >> d.rn) & 1u)),
+               "%04X %04X multiple", hw1, hw2);
+    } else if (d.count == 2u) {
+        EXPECT(d.size == 4u && d.rt2 <= 14u && d.rt2 != 13u &&
+                   !(d.is_load && d.rt == d.rt2),
+               "%04X %04X dual", hw1, hw2);
+    } else {
+        EXPECT(d.count == 1u && d.reglist == 0u, "%04X %04X single", hw1, hw2);
+    }
 }
 
 static void test_robustness(void)
@@ -164,8 +203,12 @@ static void test_robustness(void)
         state ^= state << 13;
         state ^= state >> 17;
         state ^= state << 5;
-        /* Bias half of the samples into the load/store single space. */
-        if (i & 1) {
+        /* Bias samples into the load/store single, multiple and dual
+         * spaces. */
+        if ((i & 3) == 3) {
+            check_consistent((uint16_t)(0xE800u | ((state >> 16) & 0x1FFu)),
+                             (uint16_t)state);
+        } else if (i & 1) {
             check_consistent((uint16_t)(0xF800u | ((state >> 16) & 0x1FFu)),
                              (uint16_t)state);
         } else {

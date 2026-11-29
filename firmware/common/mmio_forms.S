@@ -151,7 +151,77 @@ FUNC st32_post_index        /* str r1,[r0],#4 -> returns new base */
     str     r1, [r0], #4
     bx      lr
 
+/* ---- Several words (M7: DMA buffers) ----------------------------------
+ * r0 = base, r1 = out: each stores the final base and then the loaded
+ * registers (in register order) to out[], which is ordinary memory. */
+FUNC m_ldm16_wb             /* ldmia r0!, {r2, r3}: 16-bit, writeback */
+    ldmia   r0!, {r2, r3}
+    stmia   r1!, {r0, r2, r3}
+    bx      lr
+
+FUNC m_ldm16_base_listed    /* ldm r2, {r2, r3}: 16-bit, no writeback */
+    mov     r2, r0
+    ldm     r2, {r2, r3}
+    stmia   r1!, {r0, r2, r3}
+    bx      lr
+
+FUNC m_ldm32_ia             /* ldmia.w r0, {r2-r4, r12, lr} */
+    push    {r4, lr}
+    ldmia.w r0, {r2, r3, r4, r12, lr}
+    stmia   r1!, {r0, r2, r3, r4}
+    str     r12, [r1], #4
+    str     lr, [r1]
+    pop     {r4, pc}
+
+FUNC m_ldmdb32_wb           /* ldmdb r0!, {r2, r3, r12} */
+    ldmdb   r0!, {r2, r3, r12}
+    stmia   r1!, {r0, r2, r3}
+    str     r12, [r1]
+    bx      lr
+
+FUNC m_ldrd_pre             /* ldrd r2, r3, [r0, #8]! */
+    ldrd    r2, r3, [r0, #8]!
+    stmia   r1!, {r0, r2, r3}
+    bx      lr
+
+FUNC m_ldrd_neg             /* ldrd r3, r2, [r0, #-8]: Rt above Rt2 */
+    ldrd    r3, r2, [r0, #-8]
+    stmia   r1!, {r0, r2, r3}
+    bx      lr
+
+FUNC m_stm16_wb             /* stmia r0!, {r2, r3} */
+    ldr     r2, =0x11111111
+    ldr     r3, =0x22222222
+    stmia   r0!, {r2, r3}
+    str     r0, [r1]
+    bx      lr
+
+FUNC m_stmdb32_wb           /* stmdb r0!, {r2, r3, r12} */
+    ldr     r2, =0x33333333
+    ldr     r3, =0x44444444
+    ldr     r12, =0x55555555
+    stmdb   r0!, {r2, r3, r12}
+    str     r0, [r1]
+    bx      lr
+
+FUNC m_stm32_ia             /* stmia.w r0, {r2, r3, lr} */
+    push    {lr}
+    ldr     r2, =0x66666666
+    ldr     r3, =0x77777777
+    ldr     lr, =0x88888888
+    stmia.w r0, {r2, r3, lr}
+    str     r0, [r1]
+    pop     {pc}
+
+FUNC m_strd_post            /* strd r2, r3, [r0], #8 */
+    ldr     r2, =0x99999999
+    ldr     r3, =0xAAAAAAAA
+    strd    r2, r3, [r0], #8
+    str     r0, [r1]
+    bx      lr
+    .ltorg
+
 /* ---- Unsupported form (must stop the core, never be guessed) -------- */
-FUNC ldm_from_peripheral
-    ldm     r0, {r1, r2}
+FUNC ldrex_from_peripheral
+    ldrex   r1, [r0]
     bx      lr

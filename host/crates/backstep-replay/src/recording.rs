@@ -13,8 +13,9 @@
 //! (the starting-state snapshot of ADR 0005), `MMIO` (the peripheral
 //! loads), `IRQS` (where each interrupt arrived, ADR 0004; version 2 on),
 //! `FPUS` (the floating-point state at the start and the end; version 3),
-//! `END ` (the state replay must reach). Version 1 files (no `IRQS`) and
-//! version 2 files (no `FPUS`) are still read.
+//! `DMAR` (the DMA buffers; version 4), `END ` (the state replay must
+//! reach). Versions 1 (no `IRQS`), 2 (no `FPUS`) and 3 (no `DMAR`) are
+//! still read.
 
 use std::fmt;
 
@@ -22,8 +23,10 @@ use backstep_core::crc32::{crc32, update};
 
 /// "BSRC".
 pub const MAGIC: u32 = 0x4352_5342;
-/// The format version this code writes (it also reads versions 1 and 2).
-pub const VERSION: u32 = 3;
+/// The format version this code writes (it also reads versions 1 to 3).
+pub const VERSION: u32 = 4;
+/// Most DMA buffers a recording can have (`BS_DMA_REGIONS_MAX`).
+pub const DMA_REGIONS_MAX: usize = 4;
 const FP_STATE_WORDS: usize = 37;
 /// Words of an interrupt event: 20, and 21 from version 3 (FPCCR).
 const IRQ_EVENT_WORDS: usize = 21;
@@ -46,6 +49,8 @@ pub mod chunk {
     pub const IRQS: [u8; 4] = *b"IRQS";
     /// Floating-point state (version 3).
     pub const FPU: [u8; 4] = *b"FPUS";
+    /// DMA buffers (version 4).
+    pub const DMA: [u8; 4] = *b"DMAR";
     /// End state.
     pub const END: [u8; 4] = *b"END ";
 }
@@ -316,6 +321,10 @@ pub struct Recording {
     pub fp_start: FpState,
     /// Floating-point state at the end.
     pub fp_end: FpState,
+    /// DMA buffers `(base, size)`: the core's accesses there were trapped,
+    /// its loads are in `events`, and their bytes count as zeros in the
+    /// end RAM checksum (version 4; none before).
+    pub dma: Vec<(u32, u32)>,
     /// The state replay must reach.
     pub end: EndState,
 }
@@ -494,6 +503,11 @@ pub fn parse(data: &[u8]) -> Result<Recording, FormatError> {
     } else {
         [FpState::default(); 2]
     };
+    let dma = if version >= 4 {
+        parse_dma(payloads[5])?
+    } else {
+        Vec::new()
+    };
     let end = parse_end(payloads[payloads.len() - 1])?;
     Ok(Recording {
         target_id: target[0],
@@ -507,6 +521,7 @@ pub fn parse(data: &[u8]) -> Result<Recording, FormatError> {
         irq_stack_top,
         fp_start: fp[0],
         fp_end: fp[1],
+        dma,
         end,
     })
 }
@@ -522,7 +537,7 @@ fn chunk_order(version: u32) -> &'static [[u8; 4]] {
             chunk::IRQS,
             chunk::END,
         ],
-        _ => &[
+        3 => &[
             chunk::TARGET,
             chunk::SNAPSHOT,
             chunk::MMIO,
@@ -530,7 +545,38 @@ fn chunk_order(version: u32) -> &'static [[u8; 4]] {
             chunk::FPU,
             chunk::END,
         ],
+        _ => &[
+            chunk::TARGET,
+            chunk::SNAPSHOT,
+            chunk::MMIO,
+            chunk::IRQS,
+            chunk::FPU,
+            chunk::DMA,
+            chunk::END,
+        ],
     }
+}
+
+fn parse_dma(p: &[u8]) -> Result<Vec<(u32, u32)>, FormatError> {
+    let w = words(p);
+    if w.is_empty() || w.len() != 1 + 2 * w[0] as usize || w[0] as usize > DMA_REGIONS_MAX {
+        return Err(malformed("DMAR size does not match its count"));
+    }
+    let regions: Vec<(u32, u32)> = w[1..].chunks_exact(2).map(|r| (r[0], r[1])).collect();
+    for (i, &(base, size)) in regions.iter().enumerate() {
+        if size < 32 || !size.is_power_of_two() || base % size != 0 {
+            return Err(malformed(
+                "DMAR region not a naturally aligned power of two",
+            ));
+        }
+        if regions[..i].iter().any(|&(b, s)| {
+            u64::from(base) < u64::from(b) + u64::from(s)
+                && u64::from(b) < u64::from(base) + u64::from(size)
+        }) {
+            return Err(malformed("DMAR regions overlap"));
+        }
+    }
+    Ok(regions)
 }
 
 fn parse_fp(p: &[u8]) -> Result<[FpState; 2], FormatError> {
@@ -679,7 +725,7 @@ fn push_chunk(out: &mut Vec<u8>, t: [u8; 4], payload: &[u8]) {
 pub fn write(rec: &Recording) -> Vec<u8> {
     let len32 = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
     let mut out = Vec::new();
-    push_words(&mut out, &[MAGIC, VERSION, 16, 6]);
+    push_words(&mut out, &[MAGIC, VERSION, 16, 7]);
     let mut target = Vec::new();
     push_words(
         &mut target,
@@ -757,6 +803,13 @@ pub fn write(rec: &Recording) -> Vec<u8> {
     push_words(&mut fp, &rec.fp_start.words());
     push_words(&mut fp, &rec.fp_end.words());
     push_chunk(&mut out, chunk::FPU, &fp);
+
+    let mut dma = Vec::new();
+    push_words(&mut dma, &[len32(rec.dma.len())]);
+    for &(base, size) in &rec.dma {
+        push_words(&mut dma, &[base, size]);
+    }
+    push_chunk(&mut out, chunk::DMA, &dma);
 
     let mut end = Vec::new();
     push_words(&mut end, &rec.end.cpu.words());

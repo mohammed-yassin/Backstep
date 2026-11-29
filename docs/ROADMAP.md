@@ -207,7 +207,12 @@ It also checks a crash's fault, its cause, and the call that led to it.
   implementation-defined behaviours that QEMU and the emulator agree on,
   and 20 hard-float recordings from the board
   (`scripts/hil/m7_nucleo_f411re.py`, pending on the board).
-- Next: DMA, then STM32 HAL and STM32CubeIDE projects.
+- Part 5: DMA buffers ([ADR 0013](adr/0013-dma-buffers.md)): the CPU's
+  loads from a registered buffer are recorded, so firmware whose buffers
+  a DMA controller writes replays exactly. CI plays a DMA controller
+  through QEMU's GDB stub; the board check uses DMA2
+  (`scripts/hil/m7_dma_nucleo_f411re.py`, pending on the board).
+- Next: STM32 HAL and STM32CubeIDE projects.
 
 **Acceptance criteria**
 - Floating-point unit: 1,000,000 differential tests against QEMU pass.

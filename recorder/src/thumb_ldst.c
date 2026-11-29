@@ -2,7 +2,8 @@
  * Thumb / Thumb-2 load/store decoder. See thumb_ldst.h.
  *
  * Encodings follow the ARMv7-M Architecture Reference Manual (DDI 0403),
- * section A5.2 (16-bit) and A5.3.7-A5.3.10 (32-bit load/store single).
+ * section A5.2 (16-bit), A5.3.5 (load/store multiple), A5.3.6 (load/store
+ * dual) and A5.3.7-A5.3.10 (32-bit load/store single).
  *
  * SPDX-License-Identifier: MIT
  */
@@ -27,6 +28,42 @@ static void set_imm(struct bs_ldst *o, uint8_t length, uint8_t is_load,
     o->offset_is_register = 0;
     o->mode = mode;
     o->imm = imm;
+    o->count = 1;
+    o->rt2 = 0;
+    o->writeback = 0;
+    o->reglist = 0;
+    o->wb_offset = 0;
+}
+
+static unsigned popcount16(uint32_t v)
+{
+    unsigned n = 0;
+    for (; v != 0u; v &= v - 1u) {
+        n++;
+    }
+    return n;
+}
+
+/* LDM/STM with the registers of list (none may be SP or PC). */
+static enum bs_ldst_status set_multiple(struct bs_ldst *o, uint8_t length,
+                                        uint8_t is_load, uint8_t rn,
+                                        uint32_t list, int decrement,
+                                        int writeback)
+{
+    unsigned n = popcount16(list);
+    if (n == 0u || (list & ((1u << REG_SP) | (1u << REG_PC))) != 0u) {
+        return BS_LDST_UNSUPPORTED; /* UNPREDICTABLE, or a branch (POP PC) */
+    }
+    if (writeback && (list & (1u << rn)) != 0u) {
+        return BS_LDST_UNSUPPORTED; /* UNPREDICTABLE / UNKNOWN value */
+    }
+    set_imm(o, length, is_load, 4, 0, 0, rn,
+            decrement ? -4 * (int32_t)n : 0, BS_ADDR_MULTIPLE);
+    o->count = (uint8_t)n;
+    o->reglist = (uint16_t)list;
+    o->writeback = (uint8_t)(writeback != 0);
+    o->wb_offset = decrement ? -4 * (int32_t)n : 4 * (int32_t)n;
+    return BS_LDST_OK;
 }
 
 static enum bs_ldst_status decode16(uint16_t hw, struct bs_ldst *o)
@@ -67,9 +104,17 @@ static enum bs_ldst_status decode16(uint16_t hw, struct bs_ldst *o)
     case 0x12u: /* 10010 STR  Rt,[SP,#imm8*4] */
     case 0x13u: /* 10011 LDR  Rt,[SP,#imm8*4] */
         return BS_LDST_PC_OR_SP;
-    case 0x18u: /* 11000 STM */
-    case 0x19u: /* 11001 LDM */
-        return BS_LDST_UNSUPPORTED;
+    case 0x18u: /* 11000 STM Rn!, {list}: always writeback */
+    case 0x19u: { /* 11001 LDM Rn{!}, {list}: writeback unless Rn listed */
+        uint8_t base = (uint8_t)((hw >> 8) & 7u);
+        uint32_t list = hw & 0xFFu;
+        uint8_t load = (uint8_t)((hw >> 11) & 1u);
+        if (!load && (list & (1u << base)) != 0u) {
+            return BS_LDST_UNSUPPORTED; /* stores an UNKNOWN or old value */
+        }
+        return set_multiple(o, 2, load, base, list, 0,
+                            !load || (list & (1u << base)) == 0u);
+    }
     default:
         return BS_LDST_NOT_LDST;
     }
@@ -84,9 +129,52 @@ static enum bs_ldst_status decode32(uint16_t hw1, uint16_t hw2,
     uint8_t is_load = (uint8_t)((hw1 >> 4) & 1u);
     unsigned size_bits = (hw1 >> 5) & 3u;
 
+    if ((hw1 & 0xFE40u) == 0xE800u) {
+        /* 1110 100x x0xx: LDM/STM (op 01: increment after; 10: decrement
+         * before), else RFE/SRS (not in ARMv7-M). */
+        unsigned op = (hw1 >> 7) & 3u;
+        int writeback = (hw1 >> 5) & 1u;
+        if (op != 1u && op != 2u) {
+            return BS_LDST_NOT_LDST;
+        }
+        if (rn == REG_SP) {
+            return BS_LDST_PC_OR_SP; /* PUSH, POP and other stack forms */
+        }
+        if (rn == REG_PC || (hw2 & 0x2000u) != 0u || popcount16(hw2) < 2u) {
+            return BS_LDST_UNSUPPORTED; /* UNPREDICTABLE */
+        }
+        return set_multiple(o, 4, is_load, rn, hw2, op == 2u, writeback);
+    }
+    if ((hw1 & 0xFE40u) == 0xE840u) {
+        /* 1110 100P U1WL: LDRD/STRD immediate if P or W, else LDREX/STREX
+         * and TBB/TBH (P = W = 0), which are never emulated. */
+        unsigned p = (hw1 >> 8) & 1u;
+        unsigned u = (hw1 >> 7) & 1u;
+        unsigned w = (hw1 >> 5) & 1u;
+        uint8_t rt2 = (uint8_t)((hw2 >> 8) & 0xFu);
+        int32_t imm = (int32_t)(hw2 & 0xFFu) * 4;
+        if (!p && !w) {
+            return BS_LDST_UNSUPPORTED;
+        }
+        if (rn == REG_PC) {
+            return BS_LDST_PC_OR_SP; /* literal */
+        }
+        if (rn == REG_SP) {
+            return BS_LDST_PC_OR_SP;
+        }
+        if (rt == REG_SP || rt == REG_PC || rt2 == REG_SP || rt2 == REG_PC ||
+            (is_load && rt == rt2) || (w && (rn == rt || rn == rt2))) {
+            return BS_LDST_UNSUPPORTED; /* UNPREDICTABLE */
+        }
+        set_imm(o, 4, is_load, 4, 0, rt, rn, u ? imm : -imm,
+                p ? (w ? BS_ADDR_PRE_INDEX : BS_ADDR_OFFSET)
+                  : BS_ADDR_POST_INDEX);
+        o->count = 2;
+        o->rt2 = rt2;
+        return BS_LDST_OK;
+    }
     if ((hw1 & 0xFE00u) == 0xE800u) {
-        /* 1110 100x: LDM/STM, LDRD/STRD, LDREX/STREX, TBB/TBH */
-        return BS_LDST_UNSUPPORTED;
+        return BS_LDST_UNSUPPORTED; /* not reached: both forms above */
     }
     if ((hw1 & 0xFE00u) != 0xF800u) {
         /* Not "load/store single data item" (1111 100x). */
@@ -105,16 +193,8 @@ static enum bs_ldst_status decode32(uint16_t hw1, uint16_t hw2,
         return BS_LDST_PC_OR_SP;
     }
 
-    o->length = 4;
-    o->is_load = is_load;
-    o->size = (uint8_t)(1u << size_bits);
-    o->sign_extend = sign;
-    o->rt = rt;
-    o->rn = rn;
-    o->rm = 0;
-    o->shift = 0;
-    o->offset_is_register = 0;
-    o->mode = BS_ADDR_OFFSET;
+    set_imm(o, 4, is_load, (uint8_t)(1u << size_bits), sign, rt, rn, 0,
+            BS_ADDR_OFFSET);
 
     if (hw1 & 0x0080u) {
         /* T3-style: [Rn, #imm12], positive offset, no writeback. */
@@ -175,6 +255,10 @@ void bs_ldst_address(const struct bs_ldst *insn, uint32_t rn_value,
     uint32_t offset_addr = rn_value + offset;
 
     switch (insn->mode) {
+    case BS_ADDR_MULTIPLE:
+        *address = offset_addr;
+        *new_rn = insn->writeback ? rn_value + (uint32_t)insn->wb_offset : rn_value;
+        break;
     case BS_ADDR_PRE_INDEX:
         *address = offset_addr;
         *new_rn = offset_addr;

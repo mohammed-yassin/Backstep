@@ -37,7 +37,7 @@ extern "C" {
 #endif
 
 #define BS_REC_MAGIC 0x43525342u /* "BSRC" little-endian */
-#define BS_REC_VERSION 3u /* 2: adds the IRQS chunk (M4); 3: FPUS (M7) */
+#define BS_REC_VERSION 4u /* 2: IRQS (M4); 3: FPUS (M7); 4: DMAR (M7) */
 
 /* Chunk types: four ASCII characters, little-endian. */
 #define BS_REC_CHUNK_TARGET 0x44544754u /* "TGTD" */
@@ -45,6 +45,7 @@ extern "C" {
 #define BS_REC_CHUNK_MMIO 0x4F494D4Du   /* "MMIO" */
 #define BS_REC_CHUNK_IRQS 0x53515249u   /* "IRQS" */
 #define BS_REC_CHUNK_FPU 0x53555046u    /* "FPUS": FP state at start and end */
+#define BS_REC_CHUNK_DMA 0x52414D44u    /* "DMAR": the DMA buffers */
 #define BS_REC_CHUNK_END 0x20444E45u    /* "END " */
 
 /* Target identifiers (the replay tool's memory map and core options). */
@@ -81,6 +82,29 @@ struct bs_record_end_state {
     uint32_t region_count;
     struct bs_region regions[2];
 };
+
+/*
+ * DMA buffers (M7). Register every buffer a DMA controller writes during
+ * the recording, before bs_record_begin(): the CPU's loads from it are
+ * then recorded like peripheral loads (the MPU traps them), and replay
+ * reads them from the recording. Up to BS_DMA_REGIONS_MAX buffers, each a
+ * power of two of at least 32 bytes, aligned to its size:
+ *
+ *   static uint8_t rx[256] BS_DMA_BUFFER(256);
+ *   bs_record_dma_buffer(rx, sizeof rx);
+ *
+ * Every CPU access to the buffer costs a trap while recording. The
+ * buffer's bytes do not count in the end-of-recording RAM checksum (the
+ * recorder and replay take them as zeros), as the DMA controller may
+ * still write them. Returns 0, or -1 (registering nothing) if the buffer
+ * is not aligned or sized as required or the table is full. Registered
+ * buffers stay registered for later recordings.
+ */
+#define BS_DMA_BUFFER(size) __attribute__((aligned(size)))
+int bs_record_dma_buffer(const void *buffer, uint32_t size);
+
+/* Forget every registered DMA buffer. */
+void bs_record_dma_clear(void);
 
 /*
  * Start recording: capture peripheral loads, then take the snapshot.

@@ -79,6 +79,7 @@ fn sample() -> Recording {
             fpdscr: 0x0040_0000,
         },
         fp_end: FpState::default(),
+        dma: vec![(0x2000_0800, 256), (0x2000_0040, 32)],
         end: EndState {
             cpu,
             ram_crc32: 0x1234_5678,
@@ -126,8 +127,8 @@ fn unusable_recordings_say_why() {
     rec.dropped = 3;
     assert_eq!(parse(&write(&rec)), Err(FormatError::Dropped(3)));
     let mut bytes = write(&sample());
-    bytes[4] = 4; // version
-    assert_eq!(parse(&bytes), Err(FormatError::UnsupportedVersion(4)));
+    bytes[4] = 5; // version
+    assert_eq!(parse(&bytes), Err(FormatError::UnsupportedVersion(5)));
     assert_eq!(parse(b"ELF\x7f....."), Err(FormatError::BadMagic));
     // A snapshot whose region CRC does not match (written consistently
     // otherwise) is caught by the snapshot's own checksum.
@@ -215,19 +216,57 @@ fn signed(version: u32, parts: &[([u8; 4], Vec<u8>)]) -> Vec<u8> {
 #[test]
 fn the_signing_helper_reproduces_the_writer() {
     let bytes = write(&sample());
-    assert_eq!(signed(3, &chunks(&bytes)), bytes);
+    assert_eq!(signed(4, &chunks(&bytes)), bytes);
+}
+
+#[test]
+fn version_3_recordings_without_dma_buffers_still_parse() {
+    let mut parts = chunks(&write(&sample()));
+    assert_eq!(&parts[5].0, b"DMAR");
+    parts.remove(5);
+    let mut expected = sample();
+    expected.dma.clear();
+    assert_eq!(parse(&signed(3, &parts)), Ok(expected));
+    // A version 4 file must have DMAR.
+    assert!(matches!(
+        parse(&signed(4, &parts)),
+        Err(FormatError::Malformed(_))
+    ));
+    // DMAR: a count that disagrees with the size, more than four regions,
+    // a region that is not a naturally aligned power of two of at least
+    // 32 bytes, overlapping regions.
+    let words = |w: &[u32]| w.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>();
+    for bad in [
+        words(&[2, 0x2000_0000, 64]),
+        words(&[]),
+        words(&[5, 0, 32, 32, 32, 64, 32, 96, 32, 128, 32]),
+        words(&[1, 0x2000_0010, 32]),
+        words(&[1, 0x2000_0000, 48]),
+        words(&[1, 0x2000_0000, 16]),
+        words(&[2, 0x2000_0000, 64, 0x2000_0020, 32]),
+    ] {
+        let mut parts = chunks(&write(&sample()));
+        parts[5].1 = bad;
+        assert!(
+            matches!(parse(&signed(4, &parts)), Err(FormatError::Malformed(_))),
+            "{:?}",
+            parts[5].1
+        );
+    }
 }
 
 #[test]
 fn version_2_recordings_without_floating_point_state_still_parse() {
     let mut parts = chunks(&write(&sample()));
     assert_eq!(&parts[4].0, b"FPUS");
+    parts.remove(5); // DMAR
     parts.remove(4);
     let v3_events = parts[3].1.clone();
     parts[3].1 = irqs_v2(&v3_events);
     let mut expected = sample();
     expected.fp_start = FpState::default();
     expected.fp_end = FpState::default();
+    expected.dma.clear();
     for e in &mut expected.irqs {
         e.fpccr = None;
     }
@@ -242,13 +281,13 @@ fn version_2_recordings_without_floating_point_state_still_parse() {
     let mut parts = chunks(&write(&sample()));
     parts[4].1.truncate(4 * 37);
     assert!(matches!(
-        parse(&signed(3, &parts)),
+        parse(&signed(4, &parts)),
         Err(FormatError::Malformed(_))
     ));
     let mut parts = chunks(&write(&sample()));
     parts[4].1[0] = 2;
     assert!(matches!(
-        parse(&signed(3, &parts)),
+        parse(&signed(4, &parts)),
         Err(FormatError::Malformed(_))
     ));
 }
@@ -257,6 +296,7 @@ fn version_2_recordings_without_floating_point_state_still_parse() {
 fn version_1_recordings_without_interrupts_still_parse() {
     let mut parts = chunks(&write(&sample()));
     assert_eq!(&parts[3].0, b"IRQS");
+    parts.remove(5); // DMAR
     parts.remove(4); // FPUS
     parts.remove(3);
     let mut expected = sample();
@@ -264,6 +304,7 @@ fn version_1_recordings_without_interrupts_still_parse() {
     expected.irq_stack_top = 0;
     expected.fp_start = FpState::default();
     expected.fp_end = FpState::default();
+    expected.dma.clear();
     assert_eq!(parse(&signed(1, &parts)), Ok(expected));
     // A version 2 file must have its IRQS chunk, and a version 1 file must
     // not have one.
@@ -272,6 +313,7 @@ fn version_1_recordings_without_interrupts_still_parse() {
         Err(FormatError::Malformed(_))
     ));
     let mut v2 = chunks(&write(&sample()));
+    v2.remove(5);
     v2.remove(4);
     assert!(matches!(
         parse(&signed(1, &v2)),
@@ -284,7 +326,7 @@ fn interrupt_recordings_that_lost_events_are_refused() {
     let mut parts = chunks(&write(&sample()));
     parts[3].1[4..8].copy_from_slice(&7u32.to_le_bytes()); // dropped
     assert_eq!(
-        parse(&signed(3, &parts)),
+        parse(&signed(4, &parts)),
         Err(FormatError::DroppedInterrupts(7))
     );
     assert!(FormatError::DroppedInterrupts(7).to_string().contains('7'));
@@ -292,7 +334,7 @@ fn interrupt_recordings_that_lost_events_are_refused() {
     let mut parts = chunks(&write(&sample()));
     parts[3].1[0..4].copy_from_slice(&4u32.to_le_bytes());
     assert!(matches!(
-        parse(&signed(3, &parts)),
+        parse(&signed(4, &parts)),
         Err(FormatError::Malformed(_))
     ));
 }
