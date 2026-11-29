@@ -123,6 +123,16 @@ its format version, and the tools say when they cannot read it).
 
 ### Fixed
 
+- The overrun demo's setting (`g_rx.limit`) is 300 instead of 100. The
+  overrunning byte is a letter, and 100 is `'d'`, so a small change in
+  timing could make the overrun write `'d'` back over 100 and go unseen
+  for thousands of interrupts. With a low byte that is not a letter, the
+  first overrun always changes the setting.
+- The race demo's check read its three counters with interrupts enabled.
+  An interrupt between those reads looked like a lost event when none was
+  lost, so the recording could end without a race in it. The counters are
+  now read with interrupts masked.
+
 - The recorder gave an interrupt whose stub was preempted at its first
   instruction several times in a row the read count of the last
   preemption instead of the first (its true interruption point). Such

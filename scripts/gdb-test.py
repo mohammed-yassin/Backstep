@@ -233,7 +233,8 @@ def main() -> int:
         check("<signal handler called>" in after and "take_line" in after and "rx_isr" in after,
               "18 demo: the backtrace shows the interrupt and what it interrupted", "", out)
         vals = re.findall(r"\$\d+ = (\d+)", after)
-        check(len(vals) == 3 and vals[0] == "17" and vals[1] == "100" and vals[2] != "100",
+        limit = re.search(r"#define LIMIT (\d+)u", "\n".join(src)).group(1)
+        check(len(vals) == 3 and vals[0] == "17" and vals[1] == limit and vals[2] != limit,
               "19 demo: the setting is intact before the store and corrupted after it", f"{vals}", out)
 
         # 20-21: a crash.

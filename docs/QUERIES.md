@@ -8,11 +8,11 @@ session. Both first check the recording, as `backstep replay` does. Add
 
 ```console
 $ backstep why demo_overrun.elf recording.bsr g_rx.limit
-g_rx.limit (volatile uint32_t, 4 bytes at 0x20000014) at position 38778: 0x00000065
+g_rx.limit (volatile uint32_t, 4 bytes at 0x20000014) at position 39058: 0x00000164
 last written:
-  position     34742  write by IRQ8 handler
-                      0x000001da in rx_isr at demo_overrun.c:78
-                      0x00000064 -> 0x00000065
+  position     33673  write by IRQ8 handler
+                      0x000001e2 in rx_isr at demo_overrun.c:81
+                      0x0000012c -> 0x00000164
 1 write and 4 reads in the recording up to there
 ```
 
@@ -51,16 +51,16 @@ It reports:
   ```text
   lost update: a write based on a stale read
     read:
-    position      1591  read  by main code (thread mode)
-                        0x0000011e in add_main_event at demo_race.c:75
+    position      1184  read  by main code (thread mode)
+                        0x00000126 in add_main_event at demo_race.c:75
     overwritten writes of another context:
-    position      1661  write by IRQ8 handler
-                        0x00000274 in tick_isr at demo_race.c:62
-                        0x00000008 -> 0x00000009
+    position      1286  write by IRQ8 handler
+                        0x0000027c in tick_isr at demo_race.c:62
+                        0x00000005 -> 0x00000006
     the write that overwrote them:
-    position      1747  write by main code (thread mode)
-                        0x0000013a in add_main_event at demo_race.c:79
-                        0x00000009 -> 0x00000009
+    position      1341  write by main code (thread mode)
+                        0x0000013c in add_main_event at demo_race.c:79
+                        0x00000006 -> 0x00000006
   ```
 
 All three examples are in `firmware/targets/qemu-mps2-an386/`

@@ -37,7 +37,10 @@
 #define T_RELOAD 0x08u
 #define T_INTCLEAR 0x0Cu
 #define TIMER0_IRQ 8u
-#define LIMIT 100u
+/* Its low byte is not a letter: whatever byte the overrun writes over it
+ * changes it, so the first overrun is caught (with a letter, the timing
+ * could make the overrun write that letter back). */
+#define LIMIT 300u
 
 extern uint32_t _sdata, _ebss, _estack, __backstep_image_start, __backstep_image_end;
 

@@ -77,6 +77,9 @@ static void __attribute__((noinline)) add_main_event(void)
         g_work = g_work * 33u + i;
     }
     g_events = v + 1u; /* WHY-RACE-STORE */
+    /* Masked until the check in main(): it compares three counters, which
+     * an interrupt in between would make disagree with no event lost. */
+    __asm__ volatile("cpsid i" ::: "memory");
     g_main_events++;
 }
 
@@ -107,7 +110,7 @@ static void finish(int bug_shown, const char *what)
 int main(void)
 {
     struct bs_record_config cfg;
-    uint32_t round, i;
+    uint32_t round, i, lost;
 
     test_uart_init();
     __asm__ volatile("cpsid i" ::: "memory");
@@ -137,11 +140,13 @@ int main(void)
     }
     /* ---- recorded ---- */
     for (round = 0; round < 2000u; ++round) {
-        add_main_event();
         for (i = 0; i < 30u; ++i) { /* other work, where the interrupt is harmless */
             g_work ^= i;
         }
-        if (g_events != g_main_events + g_isr_events) {
+        add_main_event();
+        lost = g_events != g_main_events + g_isr_events;
+        __asm__ volatile("cpsie i" ::: "memory");
+        if (lost) {
             finish(1, "demo: events were lost; recording written\n");
         }
     }
