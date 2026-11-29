@@ -368,3 +368,10 @@ It also checks a crash's fault, its cause, and the call that led to it.
   target checks a property, not only for panics. It runs in `cargo test`
   on every platform, and for 5 minutes with overflow checks in
   `scripts/ci.sh` and Linux CI.
+- Part 2, the quick start ([ADR 0019](adr/0019-v1-hardening.md)): the
+  README opens with four commands (clone, `cargo install`, `backstep
+  replay`, `backstep why`) on a firmware image and a recording shipped in
+  `examples/quickstart/`, with no board, toolchain or emulator needed.
+  `scripts/quickstart-test.py` runs them as written and fails if they
+  take more than 5 minutes: 76 to 83 s, building from scratch.
+

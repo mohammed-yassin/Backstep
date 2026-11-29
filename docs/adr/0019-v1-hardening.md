@@ -1,6 +1,6 @@
 # ADR 0019: v1.0 hardening
 
-**Status:** Accepted (M12, part 1: fuzz testing)
+**Status:** Accepted (M12, parts 1 and 2: fuzz testing, the quick start)
 
 ## Context
 
@@ -102,3 +102,51 @@ re-signing do the job that coverage feedback does for libFuzzer: they
 get inputs past the parts that reject almost everything. A libFuzzer
 harness can still be added over the same targets (`Fuzzer::check` per
 input) by anyone with nightly.
+
+## A first replay in 5 minutes
+
+### What a new user has
+
+Before the quick start, a first replay meant:
+- an Arm toolchain, to build a firmware image;
+- QEMU, to run it and record it;
+- the host tools, built from source.
+
+On a fresh machine, installing the toolchain and QEMU alone can take
+longer than 5 minutes. None of it is needed to see what Backstep does.
+
+### Decision: ship a firmware image and its recording
+
+`examples/quickstart/` holds the overrun demo's ELF and a recording of it
+failing on QEMU. The README's first section is four commands:
+1. clone;
+2. `cargo install` the CLI;
+3. `backstep replay`;
+4. `backstep why g_rx.limit`, which names the overrunning store in the
+   interrupt handler.
+
+That needs only Rust and Git. Then GDB, the MCP server, and recording
+your own firmware are one line each.
+
+- **No build paths in a committed binary.** The image is built by `make
+  quickstart` with `-fdebug-prefix-map` (the firmware directory becomes
+  `firmware`). The ELF holds no path from the machine that built it, and
+  GDB run from the repository's root finds the sources.
+- **The files cannot drift from the source.** `scripts/make-quickstart.sh`
+  makes both files again. The test builds and records the demo afresh and
+  checks that it gives the same answer as the committed files.
+
+### The 5 minutes are measured
+
+`scripts/quickstart-test.py` (in `scripts/ci.sh`, firmware section):
+- runs the README's quick start block as written, with a fresh build
+  directory and install root;
+- fails if it takes more than 300 seconds from the clone to the answer;
+- checks what was printed, and that the output the README shows is what
+  the commands print.
+
+The one change is that the clone's files come from the commit under test
+(`git archive HEAD`), not from GitHub. Building `backstep` from scratch
+is most of the time: 76 to 83 seconds on the development machine, under
+load. A release binary will save even that once releases are published.
+
